@@ -45,6 +45,7 @@ The framework calls the platform through `OCP\FullTextSearch\IFullTextSearchPlat
 | `Service\VocabularyService` | Manages `ftspg_<prefix>words` and resolves viewer-scoped accent variants and spelling corrections. |
 | `Service\AccessTokens` | Encodes document access and the viewer's identity as comparable tokens. |
 | `Service\ConfigService` | Validated settings stored in app config. |
+| `Tools\Synonyms` | Validates and normalises the `synonyms` setting and maps each term's folded key to the other terms of its groups. |
 | `Service\LanguageDetector` | Picks a document's language among the configured ones by counting each language's stop words with `ts_debug`. |
 | `Service\OfficeExtractor` | Reads ODF (`content.xml` and `styles.xml`) and OOXML parts with `XMLReader`, breaking words at paragraph, cell, line, and annotation/note boundaries. |
 | `Command\Configure` | `occ fulltextsearch_pgsql:configure`. |
@@ -148,6 +149,8 @@ User text first goes through `cleanInput()` to scrub invalid UTF-8 and strip NUL
 
 Required terms, phrases, and `all` predicates wrap each term in `(numnode(ts) = 0 OR predicate)` so stopwords (`numnode = 0`) are skipped rather than forcing an `AND` to false (falling back to optional terms if every required term is a stopword); because `numnode()` receives bound constants, PostgreSQL folds it at planning time and keeps using the GIN index.
 
+**Synonyms.** A positive word or quoted phrase whose `Synonyms::key()` (lowercased, accent-folded, single-spaced) is a term of a synonym group has the group's other terms ORed in, the way typo alternatives are: `('ba':*) | ('betonarme':*)`. A multi-word synonym becomes `'yangın':* <-> 'merdiveni':*`; synonym words of four or more letters carry `:*`, shorter ones (abbreviations) match exactly; field weights from limited fields are appended as for typed words. For a phrase, `phraseto_tsquery(…) || to_tsquery(…synonyms…)`. Both are guarded with `numnode()` of the typed term so a stopword stays empty. Excluded terms are not expanded. Synonym terms reach the database only as bound parameters quoted as tsquery literals. The map is parsed once per request from app config, so a change applies to the next search without re-indexing; PostgreSQL's file-based synonym and thesaurus dictionaries would need server files and a rebuild of every row's `tsv`.
+
 The query pages inside a subquery and computes `count(*) OVER ()` for the total; when a page past the end (`page > 1`) returns no rows, `fullTextCount()` runs once so `total` stays accurate instead of dropping to zero. `ts_headline` then runs only on the returned page. Excerpts are plain text (no markup), split into fragments.
 
 ### Query planning
@@ -185,6 +188,8 @@ rank  = Σ idf_i · ts_rank_cd(tsv, term_i, 32) / Σ idf_i
 ```
 
 Normalisation 32 maps each term's weighted occurrence count *c* to *c* / (*c* + 1), a saturating term frequency like BM25's, and the weighted mean keeps `rank` between 0 and 1. Rows containing every term still sort first (`all_match`); the IDF rank orders within that group and among partial matches. Field weights still apply inside each term's score, so a common word in a title can still beat a rare word in body text, as it would with BM25F.
+
+**Field weights.** Every `ts_rank_cd` call takes the weight array from the `rank_weight_*` settings as its first argument, `{content, parts, tags, title}` divided by 100 (`{0.1,0.2,0.4,1}` by default, PostgreSQL's built-in values, so default ranking is unchanged). It is bound once as the `q.w` column of the `q` CTE that already carries the tsqueries. Weights change ordering only: matching uses `@@`, which ignores them.
 
 **Frequencies.** Before the search, one statement counts each term's documents with its own subquery: the term's `@@` in each language branch plus the search filters (provider, access tokens, tags, `since`). The GIN indexes answer those conditions exactly, so rows are counted without reading their tsvector; one scan with a `FILTER` per term would detoast every match once per term, six times slower on long documents. Only documents the viewer can open are counted, so ranking reveals nothing about other users' documents.
 

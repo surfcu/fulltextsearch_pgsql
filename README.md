@@ -4,7 +4,7 @@ A search platform for Nextcloud's [Full Text Search](https://github.com/nextclou
 
 ## Features
 
-- **Ranked results with excerpts.** Title matches outrank tags, which outrank comments and other document parts, which outrank body text. Excerpts come from `ts_headline`, taken around the first match in long documents so they stay fast and show the match even deep in a 500 KB text.
+- **Ranked results with excerpts.** Title matches outrank tags, which outrank comments and other document parts, which outrank body text; how much each field counts is adjustable. Excerpts come from `ts_headline`, taken around the first match in long documents so they stay fast and show the match even deep in a 500 KB text.
 - **Search filters from the Files app**: *filter by extension* and *search in file name / content* work as with Elasticsearch, as do the local/external/group folder filters.
 - **Rare words count more.** In a search with several words, each word is weighted by how few of the documents you can see contain it (BM25's inverse document frequency), so `invoice kırklareli` puts the few documents mentioning *Kırklareli* ahead of the many that only mention invoices. Documents containing every word still come first.
 - **Search-as-you-type.** Words match as prefixes: `rap` finds *rapor*, *raporlar*.
@@ -12,6 +12,7 @@ A search platform for Nextcloud's [Full Text Search](https://github.com/nextclou
 - **Substring matching in titles.** A word of three or more letters also matches anywhere inside a title: `butce` finds *YillikButceRaporu.xlsx*. These matches rank below normal word matches. Needs `pg_trgm`.
 - **Query syntax** (the Full Text Search framework's standard, same as the Elasticsearch platform): plain words are optional and any of them can match, `+word` is required, `-word` is excluded, `"exact phrase"` works with or without `+`/`-`. Documents containing every word are always listed before partial matches. Queries made only of exclusions or stopwords return nothing rather than everything.
 - **Diacritics optional.** `calisma` finds *çalışma*, `sozlesme` finds *sözleşme*, and the other way round, from a vocabulary of every indexed word.
+- **Synonyms.** Groups of terms that mean the same, such as `betonarme, BA` or `bill of quantities, BOQ, metraj`: a search for any of them finds the others. Set by administrators; no re-indexing.
 - **Typo correction.** Misspelled words are corrected against the same vocabulary, including swapped letters: `recieve` finds *receive*, `rpaor` finds *rapor*. The original word is still searched too, so nothing that matched before is lost. Needs `pg_trgm`. If nothing matches at all, titles are also searched by similarity.
 - **Any language your PostgreSQL ships**, including Turkish, with correct dotted/dotless I handling (see below).
 - **Several languages at once.** With `turkish,english`, each document is indexed with the stemming of the language it is written in, detected from its stop words, and every search looks in all configured languages.
@@ -99,9 +100,51 @@ occ fulltextsearch_pgsql:configure '{"language":"turkish,english"}'   # several 
 | `max_content_size` | `512000` | Bytes of extracted body text indexed per document (`0`–`1000000`; `0` skips body extraction while keeping title, tags, and parts). Larger documents are truncated. PostgreSQL rejects search vectors over 1 MB; oversized documents degrade gracefully in bounded steps with a warning. |
 | `pdftotext_path` | *(empty)* | Path to `pdftotext` (`occ`-only; shown read-only in the admin panel). Empty means look it up on `PATH`. |
 | `pdf_extractor` | `auto` | `auto`: `pdftotext` when found, otherwise the bundled parser (also used when `pdftotext` fails to run). `pdftotext`: never fall back. `pdfparser`: always use the bundled parser. |
+| `rank_weight_title` | `100` | How much a match in the title or file name counts when ordering results (`0`–`100`). See [Ranking weights](#ranking-weights). |
+| `rank_weight_tags` | `40` | The same for tags. |
+| `rank_weight_parts` | `20` | The same for comments and other document parts. |
+| `rank_weight_content` | `10` | The same for the document's text. |
+| `synonyms` | *(empty)* | Groups of equivalent search terms, one group per line, terms separated by commas. See [Synonyms](#synonyms). |
 | `index_drawings` | `true` | Give `.dxf` files, and `.dwg` files when `dwg2dxf` is installed, their content when the Files provider indexes them (see [CAD drawings](#cad-drawings)). Off: drawings are indexed by name only, as before. |
 
 The configure command and the admin panel validate every value before saving any. `occ config:app:set` works too but does not validate.
+
+### Ranking weights
+
+Each match is scored by where it is: by default a word in the title counts ten times as much as in the text, tags four times, comments and other parts twice, which are PostgreSQL's own `ts_rank` weights. The four `rank_weight_*` settings change that, from `0` to `100`; only their ratios matter. For example, where file names say little (scans named `IMG_0042.pdf`, drawings named by sheet number), give the text more weight:
+
+```bash
+occ fulltextsearch_pgsql:configure '{"rank_weight_title":40,"rank_weight_content":40}'
+```
+
+Weights only order results; they never decide what is found. A field weighted `0` is still searched, its matches just add nothing to the score. Documents containing every search word still come first, and on searches of several words each word's rarity is weighed as before. Changes apply to the next search; no re-indexing is needed.
+
+### Synonyms
+
+Write one group of terms that mean the same per line, separated by commas, in the admin panel or in a file:
+
+```text
+# Lines starting with # are comments
+betonarme, BA
+yangın merdiveni, YM
+bill of quantities, BOQ, metraj
+```
+
+```bash
+occ fulltextsearch_pgsql:configure --synonyms-file=synonyms.txt
+occ fulltextsearch_pgsql:configure '{"synonyms":["betonarme, BA","yangın merdiveni, YM"]}'
+occ fulltextsearch_pgsql:configure '{"synonyms":""}'   # remove them all
+```
+
+A search for any term of a group also finds documents containing the others; both are ranked as normal matches. Groups are expanded when a search is made, so changes take effect on the next search and need no re-indexing.
+
+- Case and accents do not matter when a search term is looked up: `YANGIN` and `yangin` find the group of `yangın`.
+- Synonyms of four letters or more match as prefixes, like typed words, so `YM` also finds *yangın merdivenleri*. Shorter ones, usually abbreviations such as `BA`, match only as whole words.
+- A term of several words matches as a phrase. To expand it, search for it in quotes: `"yangın merdiveni"` also finds `YM`. Without quotes, its words are searched one by one.
+- Required terms (`+BA`) are expanded; excluded ones (`-BA`) exclude only themselves. A stopword finds nothing, even when it has synonyms.
+- Synonyms are the same for every language. At most 1,000 groups of up to 20 terms (64 KB). A term appearing in several groups is expanded with all of them, up to 20 terms.
+
+PostgreSQL's own synonym and thesaurus dictionaries are not used: they need files on the database server, which managed and containerised databases do not allow, and a re-index after every change.
 
 ### Typo correction vocabulary
 
@@ -182,7 +225,8 @@ Which files are sent for indexing at all (size limits, external storage, etc.) i
 
 ## Limitations
 
-- Ranking is good but simpler than Elasticsearch's BM25; there are no synonyms or per-field boosting knobs.
+- Ranking is good but simpler than Elasticsearch's BM25; field weights are global, not per search.
+- Synonyms are equivalence groups only (no one-way `a => b` rules), and a multi-word synonym typed without quotes is not expanded.
 - Each document is indexed in one language. A document mixing two languages gets the one with more stop words in its first 2,000 characters; words in the other are still found, without that language's stemming. Documents keep the language they were indexed with until they are reindexed.
 - No OCR. Office 97–2003 files need `catdoc`, DWG drawings `dwg2dxf`.
 - Drawings: binary DXF files and DWG files older than AutoCAD R13 are indexed by name only; text drawn as geometry (exploded text, hatches, raster title blocks) cannot be read.
