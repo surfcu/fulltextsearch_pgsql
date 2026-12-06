@@ -416,7 +416,6 @@ class ContentExtractor {
 	 * @return array{0: string, 1: ?string, 2: bool, 3: bool} output, failure message (the tool did
 	 *                                                        not run, or failed with no output),
 	 *                                                        timed out, $watchFile too large
-	 * @psalm-suppress TaintedShell
 	 */
 	private function runTool(string $label, array $command, string $raw, int $timeout, ?string $watchFile = null, int $watchLimit = 0): array {
 		$tmp = tempnam(sys_get_temp_dir(), 'ftspg');
