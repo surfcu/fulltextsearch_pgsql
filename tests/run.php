@@ -4765,6 +4765,10 @@ try {
 		'too large' => [str_repeat('a', 65537), 'at most 65536 bytes'],
 		'not UTF-8' => ["caf\xE9, coffee", 'valid UTF-8'],
 		'not text' => [42, 'synonyms must be text'],
+		'list with null' => [['betonarme, BA', null], 'line 2: must be a string'],
+		'list with nested array' => [['betonarme, BA', ['nested']], 'line 2: must be a string'],
+		'list with int' => [['betonarme, BA', 42], 'line 2: must be a string'],
+		'list with bool' => [['betonarme, BA', true], 'line 2: must be a string'],
 	] as $case => [$value, $message]) {
 		try {
 			$config->setConfig(['synonyms' => $value, 'max_results' => 7]);
@@ -4850,6 +4854,10 @@ try {
 			$out = new \Symfony\Component\Console\Output\BufferedOutput();
 			$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
 			check($exit === 2 && str_contains($out->fetch(), 'line 1') && $config->getSynonyms() === 'betonarme, BA', 'Y1: an invalid synonyms file is reported and changes nothing');
+			file_put_contents((string)$file, str_repeat("a, b\n", 14000));
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
+			check($exit === 2 && str_contains($out->fetch(), 'at most 65536 bytes') && $config->getSynonyms() === 'betonarme, BA', 'Y1: an oversized synonyms file is rejected without changing existing synonyms');
 			@unlink((string)$file);
 			$out = new \Symfony\Component\Console\Output\BufferedOutput();
 			same(2, (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => '/nonexistent/synonyms.txt']), $out), 'Y1: an unreadable synonyms file is reported');

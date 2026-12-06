@@ -35,7 +35,18 @@ final class Synonyms {
 	 * @throws InvalidArgumentException naming the offending line
 	 */
 	public static function normalize(string|array $value): string {
-		$text = is_array($value) ? implode("\n", array_map(static fn (mixed $line): string => is_scalar($line) ? (string)$line : '', $value)) : $value;
+		if (is_array($value)) {
+			$rawLines = [];
+			foreach ($value as $index => $line) {
+				if (!is_string($line)) {
+					throw new InvalidArgumentException(sprintf('synonyms line %d: must be a string', $index + 1));
+				}
+				$rawLines[] = $line;
+			}
+			$text = implode("\n", $rawLines);
+		} else {
+			$text = $value;
+		}
 		if (strlen($text) > self::MAX_BYTES) {
 			throw new InvalidArgumentException('synonyms must be at most ' . self::MAX_BYTES . ' bytes');
 		}

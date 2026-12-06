@@ -7,6 +7,7 @@ namespace OCA\FullTextSearch_PgSql\Command;
 use InvalidArgumentException;
 use OCA\FullTextSearch_PgSql\Service\ConfigService;
 use OCA\FullTextSearch_PgSql\Service\SchemaService;
+use OCA\FullTextSearch_PgSql\Tools\Synonyms;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
@@ -54,7 +55,16 @@ class Configure extends Command {
 		}
 		$synonymsFile = $input->getOption('synonyms-file');
 		if (is_string($synonymsFile) && $synonymsFile !== '') {
-			$synonyms = @file_get_contents($synonymsFile === '-' ? 'php://stdin' : $synonymsFile);
+			$stream = @fopen($synonymsFile === '-' ? 'php://stdin' : $synonymsFile, 'rb');
+			if ($stream === false) {
+				$output->writeln('<error>Cannot read ' . $synonymsFile . '</error>');
+				return self::INVALID;
+			}
+			try {
+				$synonyms = stream_get_contents($stream, Synonyms::MAX_BYTES + 1);
+			} finally {
+				fclose($stream);
+			}
 			if ($synonyms === false) {
 				$output->writeln('<error>Cannot read ' . $synonymsFile . '</error>');
 				return self::INVALID;
