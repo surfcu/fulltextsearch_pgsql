@@ -317,6 +317,10 @@ class ContentExtractor {
 	 * $command is replaced with the copy's path. Output is read until the tool ends, the
 	 * timeout passes, or enough text for max_content_size has arrived.
 	 *
+	 * $command is an argument list, not a command line: proc_open() starts the binary directly
+	 * and no shell parses anything. The binaries are found on PATH by name or, for pdftotext,
+	 * come from the occ-only, validated pdftotext_path.
+	 *
 	 * @param list<string> $command
 	 * @return array{0: string, 1: ?string, 2: bool} output, failure message (the tool did not
 	 *                                               run, or failed with no output), timed out
@@ -491,7 +495,7 @@ class ContentExtractor {
 
 	/** Bytes left under memory_limit, or null when there is no limit. */
 	private function freeMemory(): ?int {
-		$limit = trim((string)ini_get('memory_limit'));
+		$limit = trim(ini_get('memory_limit') ?: '');
 		if ($limit === '' || $limit === '-1') {
 			return null;
 		}

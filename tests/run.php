@@ -4747,6 +4747,65 @@ try {
 		$platform->resetIndex('p6p');
 		$config->setConfig(['language' => 'turkish', 'use_trigram' => true, 'typo_correction' => true]);
 	}
+
+	section('R1: per-field ranking weights');
+	$defaults = ['rank_weight_title' => 100, 'rank_weight_tags' => 40, 'rank_weight_parts' => 20, 'rank_weight_content' => 10];
+	same($defaults, array_intersect_key($config->getConfig(), $defaults), 'R1: default weights reported');
+	same('{0.1,0.2,0.4,1}', $config->getRankWeightsLiteral(), 'R1: defaults are PostgreSQL\'s own ts_rank weights, in its D,C,B,A order');
+	foreach ([101, -1, 'heavy', 2.5] as $bad) {
+		try {
+			$config->setConfig(['rank_weight_title' => 50, 'rank_weight_tags' => $bad]);
+			check(false, 'R1: weight ' . json_encode($bad) . ' rejected');
+		} catch (\InvalidArgumentException $e) {
+			check(str_contains($e->getMessage(), 'rank_weight_tags must be an integer between 0 and 100'), 'R1: weight ' . json_encode($bad) . ' rejected: ' . $e->getMessage());
+		}
+	}
+	same(100, $config->getRankWeight('rank_weight_title'), 'R1: a rejected weight leaves the others unchanged');
+	$appConfig->values['rank_weight_parts'] = 250;
+	same(100, $config->getRankWeight('rank_weight_parts'), 'R1: an out-of-range stored weight is clamped when read');
+	unset($appConfig->values['rank_weight_parts']);
+
+	$language = $config->getLanguage();
+	$config->setConfig(['language' => 'english', 'use_trigram' => false, 'typo_correction' => false]);
+	try {
+		$platform->indexDocument(doc('RW_TITLE', 'alice', 'Zeppelin hangar', 'An unrelated survey of the site.', [], 'r1p'));
+		$platform->indexDocument(doc('RW_TEXT', 'alice', 'Site notes', 'The zeppelin was tied to the zeppelin mast; zeppelin crews waited.', [], 'r1p'));
+		$platform->indexDocument(doc('RW_TAGS', 'alice', 'Photos', 'Pictures from the field day.', ['tags' => ['zeppelin']], 'r1p'));
+		$ids = static fn (string $q): array => search($platform, 'alice', $q, ['provider' => 'r1p'])['ids'];
+
+		same(['RW_TITLE', 'RW_TAGS', 'RW_TEXT'], $ids('zeppelin'), 'R1: default weights: title, then tags, then three mentions in the text');
+		$config->setConfig(['rank_weight_title' => 0]);
+		same('RW_TITLE', $ids('zeppelin')[2] ?? null, 'R1: title weight 0: a title match ranks last, but is still found');
+		$config->setConfig(['rank_weight_title' => 10, 'rank_weight_tags' => 10, 'rank_weight_content' => 100]);
+		same('RW_TEXT', $ids('zeppelin')[0] ?? null, 'R1: content weight 100: the document mentioning it most ranks first');
+		$config->setConfig(['rank_weight_title' => 0, 'rank_weight_tags' => 100, 'rank_weight_content' => 0]);
+		same('RW_TAGS', $ids('zeppelin')[0] ?? null, 'R1: tags weight 100, others 0: the tagged document ranks first');
+		$config->setConfig($defaults);
+
+		// Several words: each is ranked separately and weighted by IDF; the field weights apply to every term.
+		for ($i = 0; $i < 30; $i++) {
+			$platform->indexDocument(doc("RW_PAD$i", 'alice', "Padding $i", 'Common filler about airships and nothing else.', [], 'r1p'));
+		}
+		$platform->indexDocument(doc('RW2_TITLE', 'alice', 'Dirigible mooring plan', 'Notes for the crew.', [], 'r1p'));
+		$platform->indexDocument(doc('RW2_TEXT', 'alice', 'Crew notes', 'The dirigible needs a new mooring mast; dirigible mooring drills on Monday.', [], 'r1p'));
+		same(['RW2_TITLE', 'RW2_TEXT'], $ids('dirigible mooring'), 'R1: two words, default weights: the title match first');
+		$config->setConfig(['rank_weight_title' => 5, 'rank_weight_content' => 100]);
+		same(['RW2_TEXT', 'RW2_TITLE'], $ids('dirigible mooring'), 'R1: two words, content weighted up: the text match first');
+		$config->setConfig(['rank_weight_title' => 0, 'rank_weight_tags' => 0, 'rank_weight_parts' => 0, 'rank_weight_content' => 0]);
+		$all = search($platform, 'alice', 'dirigible', ['provider' => 'r1p']);
+		same(['RW2_TEXT', 'RW2_TITLE'], sorted($all['ids']), 'R1: all weights 0: matches are still found');
+		same([0.0, 0.0], array_map(static fn ($d): float => (float)$d->getScore(), $all['docs']), 'R1: all weights 0: every score is 0');
+		$config->setConfig($defaults);
+
+		$same = (bool)$conn->executeQuery(
+			"SELECT bool_and(ts_rank_cd(CAST(? AS float4[]), tsv, q, 32) = ts_rank_cd(tsv, q, 32)) FROM ftspg_oc_index, to_tsquery('english', 'zeppelin | dirigible | mooring | notes') AS q",
+			[$config->getRankWeightsLiteral()]
+		)->fetchOne();
+		same(true, $same, 'R1: default weights rank exactly as PostgreSQL\'s built-in weights did');
+	} finally {
+		$platform->resetIndex('r1p');
+		$config->setConfig($defaults + ['language' => $language, 'use_trigram' => true, 'typo_correction' => true]);
+	}
 } catch (Throwable $e) {
 	$failures++;
 	echo "\n  ERROR " . get_class($e) . ': ' . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n";
