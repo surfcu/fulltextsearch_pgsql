@@ -4839,18 +4839,23 @@ try {
 		check(str_contains(json_encode($warnLogger->records, JSON_UNESCAPED_UNICODE) ?: '', 'Ignoring invalid synonyms setting'), 'Y1: ... with a warning');
 		unset($appConfig->values['synonyms']);
 
-		$file = tempnam(sys_get_temp_dir(), 'ftspg-syn');
-		file_put_contents((string)$file, "betonarme, BA\n");
-		$out = new \Symfony\Component\Console\Output\BufferedOutput();
-		$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
-		same([0, 'betonarme, BA'], [$exit, $config->getSynonyms()], 'Y1: occ configure --synonyms-file replaces the synonyms');
-		file_put_contents((string)$file, "lonely\n");
-		$out = new \Symfony\Component\Console\Output\BufferedOutput();
-		$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
-		check($exit === 2 && str_contains($out->fetch(), 'line 1') && $config->getSynonyms() === 'betonarme, BA', 'Y1: an invalid synonyms file is reported and changes nothing');
-		@unlink((string)$file);
-		$out = new \Symfony\Component\Console\Output\BufferedOutput();
-		same(2, (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => '/nonexistent/synonyms.txt']), $out), 'Y1: an unreadable synonyms file is reported');
+		// Symfony Console comes with the dev tools; CI's PHP 8.1 job installs it without them.
+		if (class_exists(\Symfony\Component\Console\Input\ArrayInput::class)) {
+			$file = tempnam(sys_get_temp_dir(), 'ftspg-syn');
+			file_put_contents((string)$file, "betonarme, BA\n");
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
+			same([0, 'betonarme, BA'], [$exit, $config->getSynonyms()], 'Y1: occ configure --synonyms-file replaces the synonyms');
+			file_put_contents((string)$file, "lonely\n");
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
+			check($exit === 2 && str_contains($out->fetch(), 'line 1') && $config->getSynonyms() === 'betonarme, BA', 'Y1: an invalid synonyms file is reported and changes nothing');
+			@unlink((string)$file);
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			same(2, (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => '/nonexistent/synonyms.txt']), $out), 'Y1: an unreadable synonyms file is reported');
+		} else {
+			echo "  skip  Y1: occ configure --synonyms-file (symfony/console not installed)\n";
+		}
 	} finally {
 		$platform->resetIndex('y1p');
 		$config->setConfig(['language' => $language, 'synonyms' => '']);
