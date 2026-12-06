@@ -333,6 +333,12 @@ class ContentExtractor {
 		try {
 			$command = array_map(static fn (string $arg): string => $arg === '{file}' ? $tmp : $arg, $command);
 			$pipes = [];
+			/**
+			 * An argument list, not a command line: proc_open() starts the binary directly and
+			 * no shell parses anything. The binaries are found on PATH by name or, for
+			 * pdftotext, come from the occ-only, validated pdftotext_path.
+			 * @psalm-suppress TaintedShell
+			 */
 			$process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 			if (!is_resource($process)) {
 				return ['', 'could not run ' . $label, false];
@@ -491,7 +497,7 @@ class ContentExtractor {
 
 	/** Bytes left under memory_limit, or null when there is no limit. */
 	private function freeMemory(): ?int {
-		$limit = trim((string)ini_get('memory_limit'));
+		$limit = trim(ini_get('memory_limit') ?: '');
 		if ($limit === '' || $limit === '-1') {
 			return null;
 		}
