@@ -1415,7 +1415,9 @@ class SearchService {
 		$headlineSql = $this->headlineSql();
 		[$rankSql, $rankSqlParams, $termColumns, $termParams, $fence]
 			= $this->idfRanking($queries, $conditions, $filterSql, $filterParams, $filtersFirst, $rankQuery, $rankCaseParams);
-		$rankColumnsSql = implode(', ', [...$rankColumns, ...$termColumns]);
+		// The field weights (rank_weight_*) every ts_rank_cd call uses, bound once as q.w.
+		$rankColumnsSql = implode(', ', [...$rankColumns, 'CAST(? AS float4[]) AS w', ...$termColumns]);
+		$termParams = [$this->configService->getRankWeightsLiteral(), ...$termParams];
 
 		if ($fence) {
 			// IDF ranking calls ts_rank_cd once per term. Costed into the scan, that extra work
@@ -1588,7 +1590,7 @@ class SearchService {
 	 * @return array{0: string, 1: list<string>, 2: list<string>, 3: list<string>, 4: bool}
 	 */
 	private function idfRanking(array $queries, array $conditions, string $filterSql, array $filterParams, bool $filtersFirst, string $rankQuery, array $rankCaseParams): array {
-		$plain = ["ts_rank_cd(d.tsv, $rankQuery, 32)", $rankCaseParams, [], [], false];
+		$plain = ["ts_rank_cd(q.w, d.tsv, $rankQuery, 32)", $rankCaseParams, [], [], false];
 
 		$queryList = array_values($queries);
 		$count = count($queryList[0]->terms);
@@ -1635,7 +1637,7 @@ class SearchService {
 				$cases[] = "WHEN $condition THEN q.t{$i}_$j";
 			}
 			$term = $cases === [] ? "q.t0_$j" : 'CASE ' . implode(' ', $cases) . " ELSE q.t0_$j END";
-			$weighted[] = "CAST(? AS float8) * ts_rank_cd(d.tsv, $term, 32)";
+			$weighted[] = "CAST(? AS float8) * ts_rank_cd(q.w, d.tsv, $term, 32)";
 			array_push($weightedParams, self::number($weight), ...$rankCaseParams);
 		}
 		$weightedParams[] = self::number(array_sum($weights));

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Per-field ranking weights: `rank_weight_title`, `rank_weight_tags`, `rank_weight_parts` and `rank_weight_content` (`0`–`100`, defaults `100`/`40`/`20`/`10`, PostgreSQL's own `ts_rank` weights, so ranking is unchanged until they are changed) set how much a match in each field counts, in the admin panel under *Ranking* and with `occ fulltextsearch_pgsql:configure`. They apply to single-term and IDF-weighted multi-term ranking alike, bound once per search as a `float4[]`; matching and the all-words-first order are unaffected, and no re-indexing is needed.
 - Add a dedicated Docker and Nextcloud AIO installation guide (`docs/DOCKER.md`) covering container-side `poppler-utils` and static musl `catdoc` builds for Alpine/AIO, host persistence across AIO updates, `cp1254` `catdocrc` configuration for Turkish archives, and selective re-indexing of empty `.doc`/`.xls`/`.ppt` files without a full reset, and cross-reference it from `README.md`, `docs/TURKISH.md`, and `docs/MIGRATION.md`.
 
 ## [1.7.0] - 2026-11-20

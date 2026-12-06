@@ -77,6 +77,25 @@ $config = $_['config'];
 				value="<?php p((string)$config['search_timeout']); ?>">
 		</p>
 
+		<h3><?php p($l->t('Ranking')); ?></h3>
+		<p class="settings-hint">
+			<?php p($l->t('How much a match in each part of a document counts when ordering results, from 0 to 100. Documents containing every search word still come first. The defaults are PostgreSQL\'s own: a word in the title counts ten times as much as in the text.')); ?>
+		</p>
+		<?php
+		$weightLabels = [
+			'rank_weight_title' => $l->t('Title and file name'),
+			'rank_weight_tags' => $l->t('Tags'),
+			'rank_weight_parts' => $l->t('Comments and other parts'),
+			'rank_weight_content' => $l->t('Document text'),
+		];
+foreach ($weightLabels as $key => $label): ?>
+			<p class="ftspg-field">
+				<label for="ftspg-<?php p(str_replace('_', '-', $key)); ?>"><?php p($label); ?></label>
+				<input type="number" id="ftspg-<?php p(str_replace('_', '-', $key)); ?>" name="<?php p($key); ?>" min="0" max="100" step="1" required
+					value="<?php p((string)$config[$key]); ?>">
+			</p>
+		<?php endforeach; ?>
+
 		<h3><?php p($l->t('Content extraction')); ?></h3>
 		<p class="ftspg-field">
 			<label for="ftspg-pdf-extractor"><?php p($l->t('Read PDF files with')); ?></label>

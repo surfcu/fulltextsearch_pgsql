@@ -4,7 +4,7 @@ A search platform for Nextcloud's [Full Text Search](https://github.com/nextclou
 
 ## Features
 
-- **Ranked results with excerpts.** Title matches outrank tags, which outrank comments and other document parts, which outrank body text. Excerpts come from `ts_headline`, taken around the first match in long documents so they stay fast and show the match even deep in a 500 KB text.
+- **Ranked results with excerpts.** Title matches outrank tags, which outrank comments and other document parts, which outrank body text; how much each field counts is adjustable. Excerpts come from `ts_headline`, taken around the first match in long documents so they stay fast and show the match even deep in a 500 KB text.
 - **Search filters from the Files app**: *filter by extension* and *search in file name / content* work as with Elasticsearch, as do the local/external/group folder filters.
 - **Rare words count more.** In a search with several words, each word is weighted by how few of the documents you can see contain it (BM25's inverse document frequency), so `invoice kırklareli` puts the few documents mentioning *Kırklareli* ahead of the many that only mention invoices. Documents containing every word still come first.
 - **Search-as-you-type.** Words match as prefixes: `rap` finds *rapor*, *raporlar*.
@@ -97,8 +97,22 @@ occ fulltextsearch_pgsql:configure '{"language":"turkish,english"}'   # several 
 | `max_content_size` | `512000` | Bytes of extracted body text indexed per document (`0`–`1000000`; `0` skips body extraction while keeping title, tags, and parts). Larger documents are truncated. PostgreSQL rejects search vectors over 1 MB; oversized documents degrade gracefully in bounded steps with a warning. |
 | `pdftotext_path` | *(empty)* | Path to `pdftotext` (`occ`-only; shown read-only in the admin panel). Empty means look it up on `PATH`. |
 | `pdf_extractor` | `auto` | `auto`: `pdftotext` when found, otherwise the bundled parser (also used when `pdftotext` fails to run). `pdftotext`: never fall back. `pdfparser`: always use the bundled parser. |
+| `rank_weight_title` | `100` | How much a match in the title or file name counts when ordering results (`0`–`100`). See [Ranking weights](#ranking-weights). |
+| `rank_weight_tags` | `40` | The same for tags. |
+| `rank_weight_parts` | `20` | The same for comments and other document parts. |
+| `rank_weight_content` | `10` | The same for the document's text. |
 
 The configure command and the admin panel validate every value before saving any. `occ config:app:set` works too but does not validate.
+
+### Ranking weights
+
+Each match is scored by where it is: by default a word in the title counts ten times as much as in the text, tags four times, comments and other parts twice, which are PostgreSQL's own `ts_rank` weights. The four `rank_weight_*` settings change that, from `0` to `100`; only their ratios matter. For example, where file names say little (scans named `IMG_0042.pdf`, drawings named by sheet number), give the text more weight:
+
+```bash
+occ fulltextsearch_pgsql:configure '{"rank_weight_title":40,"rank_weight_content":40}'
+```
+
+Weights only order results; they never decide what is found. A field weighted `0` is still searched, its matches just add nothing to the score. Documents containing every search word still come first, and on searches of several words each word's rarity is weighed as before. Changes apply to the next search; no re-indexing is needed.
 
 ### Typo correction vocabulary
 
@@ -168,7 +182,7 @@ Which files are sent for indexing at all (size limits, external storage, etc.) i
 
 ## Limitations
 
-- Ranking is good but simpler than Elasticsearch's BM25; there are no synonyms or per-field boosting knobs.
+- Ranking is good but simpler than Elasticsearch's BM25; there are no synonyms. Field weights are global, not per search.
 - Each document is indexed in one language. A document mixing two languages gets the one with more stop words in its first 2,000 characters; words in the other are still found, without that language's stemming. Documents keep the language they were indexed with until they are reindexed.
 - No OCR. Office 97–2003 files need `catdoc`.
 - Excerpts are generated from at most `max_content_size` bytes of each document.

@@ -25,6 +25,16 @@ class ConfigService {
 	public const SEARCH_TIMEOUT = 'search_timeout';
 	public const PDFTOTEXT_PATH = 'pdftotext_path';
 	public const PDF_EXTRACTOR = 'pdf_extractor';
+	public const RANK_WEIGHT_TITLE = 'rank_weight_title';
+	public const RANK_WEIGHT_TAGS = 'rank_weight_tags';
+	public const RANK_WEIGHT_PARTS = 'rank_weight_parts';
+	public const RANK_WEIGHT_CONTENT = 'rank_weight_content';
+
+	/**
+	 * Ranking weight settings in PostgreSQL's ts_rank weight order: D (content), C (parts),
+	 * B (tags), A (title).
+	 */
+	public const RANK_WEIGHTS = [self::RANK_WEIGHT_CONTENT, self::RANK_WEIGHT_PARTS, self::RANK_WEIGHT_TAGS, self::RANK_WEIGHT_TITLE];
 
 	/** auto: pdftotext when installed, else the bundled parser. */
 	public const PDF_EXTRACTORS = ['auto', 'pdftotext', 'pdfparser'];
@@ -47,6 +57,12 @@ class ConfigService {
 		// Empty means "look for pdftotext on PATH".
 		self::PDFTOTEXT_PATH => '',
 		self::PDF_EXTRACTOR => 'auto',
+		// How much a match in each field counts, 0–100. The defaults are PostgreSQL's own
+		// ts_rank weights {0.1, 0.2, 0.4, 1.0}.
+		self::RANK_WEIGHT_TITLE => 100,
+		self::RANK_WEIGHT_TAGS => 40,
+		self::RANK_WEIGHT_PARTS => 20,
+		self::RANK_WEIGHT_CONTENT => 10,
 	];
 
 	/** @var non-empty-list<string>|null */
@@ -70,6 +86,10 @@ class ConfigService {
 			self::SEARCH_TIMEOUT => $this->getSearchTimeout(),
 			self::PDFTOTEXT_PATH => $this->getPdfToTextPath(),
 			self::PDF_EXTRACTOR => $this->getPdfExtractor(),
+			self::RANK_WEIGHT_TITLE => $this->getRankWeight(self::RANK_WEIGHT_TITLE),
+			self::RANK_WEIGHT_TAGS => $this->getRankWeight(self::RANK_WEIGHT_TAGS),
+			self::RANK_WEIGHT_PARTS => $this->getRankWeight(self::RANK_WEIGHT_PARTS),
+			self::RANK_WEIGHT_CONTENT => $this->getRankWeight(self::RANK_WEIGHT_CONTENT),
 		];
 	}
 
@@ -132,7 +152,11 @@ class ConfigService {
 			$writes[] = fn () => $this->appConfig->setValueBool(Application::APP_ID, $key, $value);
 		}
 
-		foreach ([self::MAX_RESULTS => [1, 10000], self::MAX_CONTENT_SIZE => [0, self::MAX_CONTENT_SIZE_LIMIT], self::SEARCH_TIMEOUT => [0, 300]] as $key => [$min, $max]) {
+		$intRanges = [self::MAX_RESULTS => [1, 10000], self::MAX_CONTENT_SIZE => [0, self::MAX_CONTENT_SIZE_LIMIT], self::SEARCH_TIMEOUT => [0, 300]];
+		foreach (self::RANK_WEIGHTS as $key) {
+			$intRanges[$key] = [0, 100];
+		}
+		foreach ($intRanges as $key => [$min, $max]) {
 			if (!array_key_exists($key, $config)) {
 				continue;
 			}
@@ -262,6 +286,24 @@ class ConfigService {
 	public function getSearchTimeout(): int {
 		$value = $this->appConfig->getValueInt(Application::APP_ID, self::SEARCH_TIMEOUT, self::DEFAULTS[self::SEARCH_TIMEOUT]);
 		return max(0, min(300, $value));
+	}
+
+	/** One field's ranking weight, 0–100. */
+	public function getRankWeight(string $key): int {
+		if (!in_array($key, self::RANK_WEIGHTS, true)) {
+			throw new InvalidArgumentException('Unknown ranking weight: ' . $key);
+		}
+		$value = $this->appConfig->getValueInt(Application::APP_ID, $key, (int)self::DEFAULTS[$key]);
+		return max(0, min(100, $value));
+	}
+
+	/**
+	 * The ranking weights as the float4[] literal ts_rank_cd() takes first, in its order
+	 * {content, parts, tags, title}: '{0.1,0.2,0.4,1}' by default.
+	 */
+	public function getRankWeightsLiteral(): string {
+		$weights = array_map(fn (string $key): string => (string)($this->getRankWeight($key) / 100), self::RANK_WEIGHTS);
+		return '{' . implode(',', $weights) . '}';
 	}
 
 	public function getPdfToTextPath(): string {
