@@ -26,6 +26,7 @@
 			[tr('pdftotext'), status.pdftotext || tr('not found'), true],
 			[tr('Built-in PDF parser'), status.pdfparser ? tr('available') : tr('missing from this installation'), status.pdfparser],
 			[tr('catdoc (.doc, .xls, .ppt)'), status.catdoc || tr('not found: these files are indexed by name only'), status.catdoc !== null],
+			[tr('dwg2dxf (.dwg drawings)'), status.dwg2dxf || tr('not found: .dwg files are indexed by name only'), status.dwg2dxf !== null],
 			[tr('PDF files are read with'), {
 				pdftotext: 'pdftotext',
 				pdfparser: tr('the built-in parser'),

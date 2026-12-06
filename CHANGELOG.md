@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Index the text of CAD drawings: ASCII DXF files are read in pure PHP (`TEXT`/`MTEXT` without formatting codes, title-block `ATTRIB` values, typed dimension text, multileaders, `ACAD_TABLE` cells, text in named block definitions, layout and layer names; deduplicated; `$DWGCODEPAGE` code pages before AutoCAD 2007, `\U+`/`\M+` escapes and `%%c`/`%%d`/`%%p` symbols decoded), and DWG files (AutoCAD R13 and later) after conversion with LibreDWG's `dwg2dxf` when it is installed, in a private temporary directory with a 256 MB output cap. Because `files_fulltextsearch` sends no content for drawings, a listener on its `Files_FullTextSearch.onFileIndexing` event supplies their bytes, within that provider's file size limit and source settings and only while this platform is selected. New `index_drawings` setting (default on) and a `dwg2dxf` status entry in the admin panel. Existing drawings are read when they next change, or after [selective re-indexing](docs/DOCKER.md#selective-re-indexing).
 - Add a dedicated Docker and Nextcloud AIO installation guide (`docs/DOCKER.md`) covering container-side `poppler-utils` and static musl `catdoc` builds for Alpine/AIO, host persistence across AIO updates, `cp1254` `catdocrc` configuration for Turkish archives, and selective re-indexing of empty `.doc`/`.xls`/`.ppt` files without a full reset, and cross-reference it from `README.md`, `docs/TURKISH.md`, and `docs/MIGRATION.md`.
 
 ## [1.7.0] - 2026-11-20

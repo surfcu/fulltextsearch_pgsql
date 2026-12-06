@@ -37,7 +37,7 @@ Searching keeps working on the Elasticsearch index until you switch the platform
 | Ranking | BM25 | `ts_rank_cd` with title > tags > parts > content weights, BM25 inverse-document-frequency (rarity) weighting across visible documents on multi-word searches, and all-word matches first |
 | Typos | Fuzzy queries | Viewer-scoped accent variants and vocabulary spelling corrections (`pg_trgm`), plus trigram title similarity when nothing matches |
 | Languages | Analyzer per index | Up to 5 PostgreSQL text search configurations, auto-detected per document |
-| File formats | Anything Apache Tika reads | Text, ODF, OOXML, Office 97–2003 (with `catdoc`), PDF (`pdftotext` or bundled `smalot/pdfparser`) |
+| File formats | Anything Apache Tika reads | Text, ODF, OOXML, Office 97–2003 (with `catdoc`), PDF (`pdftotext` or bundled `smalot/pdfparser`), DXF, DWG (with `dwg2dxf`) |
 | Scaling | Cluster | Shares your database server |
 
 Office 97–2003 formats (`.doc`, `.xls`, `.ppt`) require `catdoc`; OCR for scanned images and PDFs is not supported. Files without extractable text are still found by name, tags and comments.

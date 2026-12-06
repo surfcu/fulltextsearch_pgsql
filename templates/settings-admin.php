@@ -103,6 +103,13 @@ foreach ($_['pdfExtractors'] as $extractor): ?>
 		<p class="settings-hint">
 			<?php p($l->t('PostgreSQL limits each document\'s search data to 1 MB; text beyond this size is not indexed.')); ?>
 		</p>
+		<p class="ftspg-field">
+			<input type="checkbox" class="checkbox" id="ftspg-index-drawings" name="index_drawings"<?php if ($config['index_drawings']): ?> checked<?php endif; ?>>
+			<label for="ftspg-index-drawings"><?php p($l->t('Index text in CAD drawings (.dxf and .dwg)')); ?></label>
+		</p>
+		<p class="settings-hint">
+			<?php p($l->t('Text, title-block attributes, dimension notes, layout and layer names. .dwg files need dwg2dxf from LibreDWG. Drawings already indexed by name are read when they next change.')); ?>
+		</p>
 
 		<p class="ftspg-actions">
 			<button type="submit" class="primary"><?php p($l->t('Save')); ?></button>

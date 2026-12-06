@@ -226,7 +226,13 @@ docker exec --user www-data nextcloud-aio-nextcloud php occ fulltextsearch:check
 
 Confirm `"catdoc": "/usr/local/bin/catdoc"` (and `"pdftotext": "/usr/bin/pdftotext"` if `poppler-utils` is installed).
 
+### CAD drawings (`dwg2dxf`)
+
+`.dxf` drawings need no tool. For `.dwg`, `dwg2dxf` from LibreDWG must be on `PATH` inside the Nextcloud container. Neither Alpine nor the Debian release the official images use packages it at the time of writing, so build it from the [LibreDWG release tarball](https://github.com/LibreDWG/libredwg/releases) in a custom image (or, on AIO, in an ephemeral build container as for `catdoc` above) and copy the `dwg2dxf` binary and `libredwg` library into the container. The admin panel's status list shows whether it was found.
+
 ## Selective re-indexing
+
+The same steps apply to drawings indexed by name only, before drawing support or before `dwg2dxf` was installed: use `f.title ~* '\.(dxf|dwg)$'` in the `UPDATE` below.
 
 If `.doc`, `.xls`, or `.ppt` files were already indexed before `catdoc` was installed, their rows in `oc_fulltextsearch_index` already have `status = 1` (`IIndex::INDEX_OK`) with empty `content`. A plain `occ fulltextsearch:index` skips them.
 

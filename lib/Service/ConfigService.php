@@ -25,6 +25,7 @@ class ConfigService {
 	public const SEARCH_TIMEOUT = 'search_timeout';
 	public const PDFTOTEXT_PATH = 'pdftotext_path';
 	public const PDF_EXTRACTOR = 'pdf_extractor';
+	public const INDEX_DRAWINGS = 'index_drawings';
 
 	/** auto: pdftotext when installed, else the bundled parser. */
 	public const PDF_EXTRACTORS = ['auto', 'pdftotext', 'pdfparser'];
@@ -47,6 +48,8 @@ class ConfigService {
 		// Empty means "look for pdftotext on PATH".
 		self::PDFTOTEXT_PATH => '',
 		self::PDF_EXTRACTOR => 'auto',
+		// Index the text of .dxf files, and of .dwg files when LibreDWG's dwg2dxf is installed.
+		self::INDEX_DRAWINGS => true,
 	];
 
 	/** @var non-empty-list<string>|null */
@@ -70,6 +73,7 @@ class ConfigService {
 			self::SEARCH_TIMEOUT => $this->getSearchTimeout(),
 			self::PDFTOTEXT_PATH => $this->getPdfToTextPath(),
 			self::PDF_EXTRACTOR => $this->getPdfExtractor(),
+			self::INDEX_DRAWINGS => $this->indexDrawings(),
 		];
 	}
 
@@ -121,7 +125,7 @@ class ConfigService {
 			$writes[] = fn () => $this->appConfig->setValueString(Application::APP_ID, self::LANGUAGE, $value);
 		}
 
-		foreach ([self::USE_TRIGRAM, self::TYPO_CORRECTION] as $key) {
+		foreach ([self::USE_TRIGRAM, self::TYPO_CORRECTION, self::INDEX_DRAWINGS] as $key) {
 			if (!array_key_exists($key, $config)) {
 				continue;
 			}
@@ -247,6 +251,10 @@ class ConfigService {
 
 	public function useTypoCorrection(): bool {
 		return $this->appConfig->getValueBool(Application::APP_ID, self::TYPO_CORRECTION, self::DEFAULTS[self::TYPO_CORRECTION]);
+	}
+
+	public function indexDrawings(): bool {
+		return $this->appConfig->getValueBool(Application::APP_ID, self::INDEX_DRAWINGS, self::DEFAULTS[self::INDEX_DRAWINGS]);
 	}
 
 	public function getMaxResults(): int {

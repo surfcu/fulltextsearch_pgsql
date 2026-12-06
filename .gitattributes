@@ -6,3 +6,5 @@
 *.xls binary
 *.ppt binary
 *.png binary
+*.dxf binary
+*.dwg binary
