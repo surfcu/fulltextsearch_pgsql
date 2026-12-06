@@ -34,6 +34,14 @@
                 <directory name="vendor/nextcloud/ocp"/>
             </errorLevel>
         </InvalidTemplateParam>
+        <!-- ContentExtractor::runTool() passes proc_open() an argument list, never a command
+             line, so no shell parses it; Psalm's taint analysis cannot tell the two apart and
+             does not honour a suppression in the code for this issue. -->
+        <TaintedShell>
+            <errorLevel type="suppress">
+                <file name="lib/Service/ContentExtractor.php"/>
+            </errorLevel>
+        </TaintedShell>
         <UndefinedClass>
             <errorLevel type="suppress">
                 <referencedClass name="Doctrine\*"/>
