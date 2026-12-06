@@ -6,18 +6,19 @@
     <summary>PostgreSQL platform for Full Text Search</summary>
     <description><![CDATA[Index and search your Nextcloud using PostgreSQL's built-in full-text search, with no extra search server.
 
-- Weighted ranking (title > tags > comments/parts > content), with rare words counting more in searches with several words, and excerpts around the match even in long documents
+- Weighted ranking (title > tags > comments/parts > content) with configurable field weights, rare words counting more in searches with several words, and excerpts around the match even in long documents
+- Search synonyms (administrator-defined equivalence groups expanded at query time, no re-indexing)
 - Prefix matching while typing, "exact phrases", -exclusions and OR
 - The Files app's filters: by extension, file name or content only, local/external/group folders
 - Typo correction and search without diacritics ("calisma" finds "çalışma")
 - Substring matching in titles and file names split into words
 - Every text search language your PostgreSQL server ships, including Turkish, and several at once: each document is indexed in its own language
 - Respects ownership and shares to users, groups and teams
-- Text extraction for plain text, OpenDocument and Office files (including Office 97–2003 with catdoc), and PDFs (pdftotext when installed, a built-in parser otherwise)
+- Text extraction for plain text, OpenDocument and Office files (including Office 97–2003 with catdoc), PDFs (pdftotext when installed, a built-in parser otherwise), and CAD drawings (ASCII DXF directly, DWG with LibreDWG's dwg2dxf)
 - Settings and status in Administration settings → Full text search, or with occ
 
 Requires Nextcloud to run on PostgreSQL 13 or newer, plus the Full Text Search app.]]></description>
-    <version>1.7.0</version>
+    <version>1.8.0</version>
     <licence>AGPL-3.0-or-later</licence>
     <author>surfcu</author>
     <namespace>FullTextSearch_PgSql</namespace>

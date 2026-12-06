@@ -7,11 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-07
+
 ### Added
 - Index the text of CAD drawings: ASCII DXF files are read in pure PHP (`TEXT`/`MTEXT` without formatting codes, title-block `ATTRIB` values, typed dimension text, multileaders, `ACAD_TABLE` cells, text in named block definitions, layout and layer names; deduplicated; `$DWGCODEPAGE` code pages before AutoCAD 2007, `\U+`/`\M+` escapes and `%%c`/`%%d`/`%%p` symbols decoded), and DWG files (AutoCAD R13 and later) after conversion with LibreDWG's `dwg2dxf` when it is installed, in a private temporary directory with a 256 MB output cap. Because `files_fulltextsearch` sends no content for drawings, a listener on its `Files_FullTextSearch.onFileIndexing` event supplies their bytes, within that provider's file size limit and source settings and only while this platform is selected. New `index_drawings` setting (default on) and a `dwg2dxf` status entry in the admin panel. Existing drawings are read when they next change, or after [selective re-indexing](docs/DOCKER.md#selective-re-indexing).
 - Search synonyms: a `synonyms` setting of equivalence groups, one per line with terms separated by commas (admin panel textarea, `occ fulltextsearch_pgsql:configure '{"synonyms": …}'` with text or a list of lines, or the new `--synonyms-file` option). A positive word or quoted phrase that is a term of a group has the group's other terms ORed into its tsquery, looked up without regard to case or accents; multi-word synonyms match as phrases, synonym words of four or more letters as prefixes (so Turkish inflections still match) and shorter abbreviations exactly. Excluded terms are not expanded and stopwords stay empty. Expansion happens at search time, so changes apply immediately with no re-indexing. At most 1,000 groups of 20 terms (64 KB); invalid lines are rejected with their line number, and an invalid stored value is ignored with a warning.
 - Per-field ranking weights: `rank_weight_title`, `rank_weight_tags`, `rank_weight_parts` and `rank_weight_content` (`0`–`100`, defaults `100`/`40`/`20`/`10`, PostgreSQL's own `ts_rank` weights, so ranking is unchanged until they are changed) set how much a match in each field counts, in the admin panel under *Ranking* and with `occ fulltextsearch_pgsql:configure`. They apply to single-term and IDF-weighted multi-term ranking alike, bound once per search as a `float4[]`; matching and the all-words-first order are unaffected, and no re-indexing is needed.
 - Add a dedicated Docker and Nextcloud AIO installation guide (`docs/DOCKER.md`) covering container-side `poppler-utils` and static musl `catdoc` builds for Alpine/AIO, host persistence across AIO updates, `cp1254` `catdocrc` configuration for Turkish archives, and selective re-indexing of empty `.doc`/`.xls`/`.ppt` files without a full reset, and cross-reference it from `README.md`, `docs/TURKISH.md`, and `docs/MIGRATION.md`.
+
+### Security
+- Update bundled `smalot/pdfparser` from `2.13.1` to `2.14.0` to address quadratic-time denial of service in `PDFObject::formatContent()` (CVE-2026-134129 / GHSA-4w9h-57gf-h3px), along with >64 KB content-stream text preservation and `TypeError` hardening; no re-indexing is needed.
 
 ## [1.7.0] - 2026-11-20
 
