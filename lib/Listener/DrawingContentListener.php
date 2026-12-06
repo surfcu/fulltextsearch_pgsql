@@ -60,7 +60,7 @@ class DrawingContentListener implements IEventListener {
 		if ($kind === null || $document->getContent() !== '') {
 			return;
 		}
-		if (!$this->platformSelected() || !$this->configService->indexDrawings()) {
+		if (!$this->platformSelected() || !$this->configService->indexDrawings() || $this->configService->getMaxContentSize() === 0) {
 			return;
 		}
 		if ($kind === 'dwg' && $this->contentExtractor->findDwg2Dxf() === null) {

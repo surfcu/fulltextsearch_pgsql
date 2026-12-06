@@ -4848,6 +4848,15 @@ try {
 		check($result->text === '' && str_contains((string)$result->warning, 'could not convert'), 'D1: dwg2dxf writing nothing: indexed without content');
 		same($before, $tempEntries(), 'D1: temporary files removed after failures too');
 
+		$config->setConfig(['max_content_size' => 200]);
+		try {
+			$writeStub("printf '%2500s\\n' ''\nsleep 0.05\ncp " . escapeshellarg($fixturePath) . " \"\$out\"\n");
+			$result = $extractor->extractFromBytes($dwg, 'plan.dwg');
+			check(str_contains($result->text, 'ZEMİN KAT PLANI') && $result->warning === null, 'D1: verbose dwg2dxf stdout past max_content_size does not abort conversion: ' . ($result->warning ?? 'ok'));
+		} finally {
+			$config->setConfig(['max_content_size' => 512000]);
+		}
+
 		// The Files provider's onFileIndexing event.
 		$writeStub('cp ' . escapeshellarg($fixturePath) . " \"\$out\"\n");
 		$listener = new DrawingContentListener($appConfig, $config, $extractor, $logger);
@@ -4873,6 +4882,17 @@ try {
 		$config->setConfig(['index_drawings' => false]);
 		same('', $fire('plan.dxf', $r2018)->getContent(), 'D1: index_drawings off: listener does nothing');
 		$config->setConfig(['index_drawings' => true]);
+		$config->setConfig(['max_content_size' => 0]);
+		try {
+			$read = false;
+			$docZero = $fire('plan.dxf', static function () use (&$read): string {
+				$read = true;
+				throw new \RuntimeException('must not read file when max_content_size is 0');
+			});
+			same(['', false], [$docZero->getContent(), $read], 'D1: max_content_size 0: listener skips reading drawing bytes');
+		} finally {
+			$config->setConfig(['max_content_size' => 512000]);
+		}
 		$appConfig->values['search_platform'] = 'OCA\\FullTextSearch_Elasticsearch\\Platform\\ElasticSearchPlatform';
 		same('', $fire('plan.dxf', $r2018)->getContent(), 'D1: another search platform selected: listener does nothing');
 		$appConfig->values['search_platform'] = PostgreSQLPlatform::class;

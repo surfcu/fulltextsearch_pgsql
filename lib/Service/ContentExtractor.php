@@ -368,8 +368,12 @@ class ContentExtractor {
 			return new ExtractedContent('', 'DWG drawing indexed without content: install LibreDWG (it provides dwg2dxf) to index text in .dwg files');
 		}
 
-		$dir = tempnam(sys_get_temp_dir(), 'ftspg');
-		if ($dir === false || !@unlink($dir) || !@mkdir($dir, 0700)) {
+		try {
+			$dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ftspg-' . bin2hex(random_bytes(16));
+		} catch (Throwable) {
+			return new ExtractedContent('', 'DWG drawing indexed without content: could not create a temporary directory for dwg2dxf');
+		}
+		if (!@mkdir($dir, 0700)) {
 			return new ExtractedContent('', 'DWG drawing indexed without content: could not create a temporary directory for dwg2dxf');
 		}
 		$out = $dir . DIRECTORY_SEPARATOR . 'drawing.dxf';
@@ -445,7 +449,7 @@ class ContentExtractor {
 			$stderrOpen = true;
 			$tooLarge = false;
 
-			while (($stdoutOpen || $stderrOpen) && strlen($output) < $limit && microtime(true) < $deadline) {
+			while (($stdoutOpen || $stderrOpen) && ($watchFile !== null || strlen($output) < $limit) && microtime(true) < $deadline) {
 				if ($watchFile !== null) {
 					clearstatcache(true, $watchFile);
 					if (@filesize($watchFile) > $watchLimit) {
@@ -481,7 +485,7 @@ class ContentExtractor {
 					if ($chunk === false) {
 						$stdoutOpen = false;
 					} else {
-						if ($chunk !== '') {
+						if ($chunk !== '' && $watchFile === null) {
 							$output .= $chunk;
 						}
 						if (feof($pipes[1])) {
@@ -504,7 +508,7 @@ class ContentExtractor {
 				}
 			}
 
-			$hitLimit = strlen($output) >= $limit || $tooLarge;
+			$hitLimit = $watchFile !== null ? $tooLarge : strlen($output) >= $limit;
 			$allEof = !$stdoutOpen && !$stderrOpen;
 			$timedOut = !$hitLimit && !$allEof && microtime(true) >= $deadline;
 			fclose($pipes[1]);
