@@ -408,10 +408,15 @@ class ContentExtractor {
 	 * A tool that writes its result to a file rather than to stdout passes that file as
 	 * $watchFile: the tool is stopped once the file grows past $watchLimit bytes.
 	 *
+	 * $command is an argument list, not a command line: proc_open() starts the binary directly
+	 * and no shell parses anything. The binaries are found on PATH by name or, for pdftotext,
+	 * come from the occ-only, validated pdftotext_path.
+	 *
 	 * @param list<string> $command
 	 * @return array{0: string, 1: ?string, 2: bool, 3: bool} output, failure message (the tool did
 	 *                                                        not run, or failed with no output),
 	 *                                                        timed out, $watchFile too large
+	 * @psalm-suppress TaintedShell
 	 */
 	private function runTool(string $label, array $command, string $raw, int $timeout, ?string $watchFile = null, int $watchLimit = 0): array {
 		$tmp = tempnam(sys_get_temp_dir(), 'ftspg');
@@ -425,12 +430,6 @@ class ContentExtractor {
 		try {
 			$command = array_map(static fn (string $arg): string => $arg === '{file}' ? $tmp : $arg, $command);
 			$pipes = [];
-			/**
-			 * An argument list, not a command line: proc_open() starts the binary directly and
-			 * no shell parses anything. The binaries are found on PATH by name or, for
-			 * pdftotext, come from the occ-only, validated pdftotext_path.
-			 * @psalm-suppress TaintedShell
-			 */
 			$process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 			if (!is_resource($process)) {
 				return ['', 'could not run ' . $label, false, false];
