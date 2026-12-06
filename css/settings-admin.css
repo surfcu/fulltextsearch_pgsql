@@ -25,6 +25,17 @@
 	width: 140px;
 }
 
+#ftspg-settings .ftspg-field-wide {
+	align-items: flex-start;
+}
+
+#ftspg-settings textarea {
+	width: 480px;
+	max-width: 100%;
+	min-height: 120px;
+	font-family: monospace;
+}
+
 #ftspg-settings .settings-hint {
 	max-width: 720px;
 }
@@ -103,7 +114,8 @@
 @media (max-width: 600px) {
 	#ftspg-settings .ftspg-field > label:first-child,
 	#ftspg-settings select,
-	#ftspg-settings input[type="text"] {
+	#ftspg-settings input[type="text"],
+	#ftspg-settings textarea {
 		min-width: 0;
 		width: 100%;
 	}

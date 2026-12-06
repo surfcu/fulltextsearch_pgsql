@@ -433,8 +433,9 @@ class SearchService {
 		/** @var array<string, ParsedQuery> $queries */
 		$queries = [];
 		$substring = $this->fuzzyAvailable();
+		$synonyms = $this->configService->getSynonymMap();
 		foreach ($languages as $language) {
-			$query = $this->queryBuilder->build($search, $language, $substring, $alternatives, $weights);
+			$query = $this->queryBuilder->build($search, $language, $substring, $alternatives, $weights, $synonyms);
 			if ($query === null) {
 				return null;
 			}

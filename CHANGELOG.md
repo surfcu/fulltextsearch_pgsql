@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Search synonyms: a `synonyms` setting of equivalence groups, one per line with terms separated by commas (admin panel textarea, `occ fulltextsearch_pgsql:configure '{"synonyms": …}'` with text or a list of lines, or the new `--synonyms-file` option). A positive word or quoted phrase that is a term of a group has the group's other terms ORed into its tsquery, looked up without regard to case or accents; multi-word synonyms match as phrases, synonym words of four or more letters as prefixes (so Turkish inflections still match) and shorter abbreviations exactly. Excluded terms are not expanded and stopwords stay empty. Expansion happens at search time, so changes apply immediately with no re-indexing. At most 1,000 groups of 20 terms (64 KB); invalid lines are rejected with their line number, and an invalid stored value is ignored with a warning.
 - Add a dedicated Docker and Nextcloud AIO installation guide (`docs/DOCKER.md`) covering container-side `poppler-utils` and static musl `catdoc` builds for Alpine/AIO, host persistence across AIO updates, `cp1254` `catdocrc` configuration for Turkish archives, and selective re-indexing of empty `.doc`/`.xls`/`.ppt` files without a full reset, and cross-reference it from `README.md`, `docs/TURKISH.md`, and `docs/MIGRATION.md`.
 
 ## [1.7.0] - 2026-11-20

@@ -6,6 +6,7 @@ namespace OCA\FullTextSearch_PgSql\Service;
 
 use InvalidArgumentException;
 use OCA\FullTextSearch_PgSql\AppInfo\Application;
+use OCA\FullTextSearch_PgSql\Tools\Synonyms;
 use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
 
@@ -25,6 +26,7 @@ class ConfigService {
 	public const SEARCH_TIMEOUT = 'search_timeout';
 	public const PDFTOTEXT_PATH = 'pdftotext_path';
 	public const PDF_EXTRACTOR = 'pdf_extractor';
+	public const SYNONYMS = 'synonyms';
 
 	/** auto: pdftotext when installed, else the bundled parser. */
 	public const PDF_EXTRACTORS = ['auto', 'pdftotext', 'pdfparser'];
@@ -47,11 +49,16 @@ class ConfigService {
 		// Empty means "look for pdftotext on PATH".
 		self::PDFTOTEXT_PATH => '',
 		self::PDF_EXTRACTOR => 'auto',
+		// Groups of equivalent search terms, one group per line (see Tools\Synonyms).
+		self::SYNONYMS => '',
 	];
 
 	/** @var non-empty-list<string>|null */
 	private ?array $cachedLanguages = null;
 	private ?string $lastRawLanguage = null;
+	/** @var array<array-key, list<string>>|null */
+	private ?array $cachedSynonyms = null;
+	private ?string $lastRawSynonyms = null;
 
 	public function __construct(
 		private IAppConfig $appConfig,
@@ -70,6 +77,7 @@ class ConfigService {
 			self::SEARCH_TIMEOUT => $this->getSearchTimeout(),
 			self::PDFTOTEXT_PATH => $this->getPdfToTextPath(),
 			self::PDF_EXTRACTOR => $this->getPdfExtractor(),
+			self::SYNONYMS => $this->getSynonyms(),
 		];
 	}
 
@@ -167,6 +175,16 @@ class ConfigService {
 			$writes[] = fn () => $this->appConfig->setValueString(Application::APP_ID, self::PDF_EXTRACTOR, $extractor);
 		}
 
+		if (array_key_exists(self::SYNONYMS, $config)) {
+			$value = $config[self::SYNONYMS];
+			if (!is_string($value) && !is_array($value)) {
+				throw new InvalidArgumentException(self::SYNONYMS . ' must be text, one group of terms per line, or a list of such lines');
+			}
+			/** @var string|list<mixed> $value */
+			$synonyms = Synonyms::normalize(is_array($value) ? array_values($value) : $value);
+			$writes[] = fn () => $this->appConfig->setValueString(Application::APP_ID, self::SYNONYMS, $synonyms);
+		}
+
 		foreach ($writes as $write) {
 			$write();
 		}
@@ -262,6 +280,31 @@ class ConfigService {
 	public function getSearchTimeout(): int {
 		$value = $this->appConfig->getValueInt(Application::APP_ID, self::SEARCH_TIMEOUT, self::DEFAULTS[self::SEARCH_TIMEOUT]);
 		return max(0, min(300, $value));
+	}
+
+	/** The synonyms setting as stored: one normalised group per line. */
+	public function getSynonyms(): string {
+		return $this->appConfig->getValueString(Application::APP_ID, self::SYNONYMS, self::DEFAULTS[self::SYNONYMS]);
+	}
+
+	/**
+	 * Each synonym term's lookup key mapped to the other terms of its groups. A stored value
+	 * that no longer validates (edited with occ config:app:set) is ignored with a warning.
+	 *
+	 * @return array<array-key, list<string>>
+	 */
+	public function getSynonymMap(): array {
+		$raw = $this->getSynonyms();
+		if ($raw !== $this->lastRawSynonyms || $this->cachedSynonyms === null) {
+			try {
+				$this->cachedSynonyms = $raw === '' ? [] : Synonyms::map(Synonyms::normalize($raw));
+			} catch (InvalidArgumentException $e) {
+				$this->logger?->warning('Ignoring invalid synonyms setting: ' . $e->getMessage());
+				$this->cachedSynonyms = [];
+			}
+			$this->lastRawSynonyms = $raw;
+		}
+		return $this->cachedSynonyms;
 	}
 
 	public function getPdfToTextPath(): string {

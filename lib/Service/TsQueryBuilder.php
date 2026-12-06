@@ -6,6 +6,7 @@ namespace OCA\FullTextSearch_PgSql\Service;
 
 use OCA\FullTextSearch_PgSql\Model\ParsedQuery;
 use OCA\FullTextSearch_PgSql\Tools\Fold;
+use OCA\FullTextSearch_PgSql\Tools\Synonyms;
 
 /**
  * Turns a user's search string into parameterised SQL.
@@ -22,6 +23,13 @@ use OCA\FullTextSearch_PgSql\Tools\Fold;
  * With substring matching on (needs pg_trgm), a word of 3+ characters also matches when it
  * appears anywhere inside a title: "butce" finds "YillikButceRaporu.xlsx".
  *
+ * Synonyms (see Tools\Synonyms) are ORed into a positive word or quoted phrase that is a
+ * term of a synonym group: "BA" also finds "betonarme", and "betonarme" finds "BA". A
+ * synonym of several words matches as a phrase. Synonym words of four letters or more are
+ * prefix-matched like typed words, so Turkish inflections still match ("yangın merdiveni"
+ * finds "yangın merdivenleri"); shorter ones, typically abbreviations, match exactly. Excluded
+ * terms are not expanded.
+ *
  * A search can be limited to some fields ("search in: file name / content"). The fields are
  * passed as tsvector weight labels (A title, B tags, C parts, D content): words carry them as
  * tsquery weights ('rapor':*A), which the GIN index still serves with a recheck; phrases, which
@@ -35,6 +43,7 @@ class TsQueryBuilder {
 	private const MAX_TERMS = 32;
 	private const MAX_TERM_LENGTH = 100;
 	private const MIN_SUBSTRING_LENGTH = 3;
+	private const MIN_SYNONYM_PREFIX_LENGTH = 4;
 
 	/** Same split as SchemaService::splitWords(), applied to search words. */
 	private const SPLIT_PATTERNS = [
@@ -91,9 +100,10 @@ class TsQueryBuilder {
 	 * @param array<string, list<string>> $alternatives lowercase word => words ORed in for it
 	 * @param string|null $weights only match in these fields, as tsvector weight labels ("A", "AD");
 	 *                             null for every field
+	 * @param array<array-key, list<string>> $synonyms Synonyms::key() of a term => its synonyms
 	 * @return ParsedQuery|null null when there is nothing positive to look for
 	 */
-	public function build(string $search, string $language, bool $substring = false, array $alternatives = [], ?string $weights = null): ?ParsedQuery {
+	public function build(string $search, string $language, bool $substring = false, array $alternatives = [], ?string $weights = null, array $synonyms = []): ?ParsedQuery {
 		$matches = $this->tokenize($search, $language);
 		if ($weights !== null && !str_contains($weights, 'A')) {
 			$substring = false; // titles are not searched
@@ -150,12 +160,20 @@ class TsQueryBuilder {
 			$kind = $tok['kind'];
 			$text = $tok['text'];
 
+			$syns = $kind === 'excluded' ? [] : $this->synonymForms($synonyms[Synonyms::key($text)] ?? [], $language, $weights ?? '');
 			if ($isPhrase) {
 				$ts = ['phraseto_tsquery(CAST(? AS pg_catalog.regconfig), ?)', [$language, $text]];
+				if ($syns !== []) {
+					// A phrase of stopwords stays empty, as a stopword word does, synonyms or not.
+					$ts = [
+						'CASE WHEN numnode(' . $ts[0] . ') = 0 THEN CAST(\'\' AS tsquery) ELSE (' . $ts[0] . ' || to_tsquery(CAST(? AS pg_catalog.regconfig), ?)) END',
+						[...$ts[1], ...$ts[1], $language, '(' . implode(') | (', $syns) . ')'],
+					];
+				}
 			} else {
 				$alts = $kind === 'excluded' ? [] : ($alternatives[Fold::lowercase($text)] ?? []);
-				$withAlts = $this->wordQuery($text, $kind !== 'excluded', $alts, $weights ?? '');
-				if ($alts !== []) {
+				$withAlts = $this->wordQuery($text, $kind !== 'excluded', $alts, $weights ?? '', $syns);
+				if ($alts !== [] || $syns !== []) {
 					// A stopword in $language must stay empty even if accented/typo alternatives exist.
 					$baseQuery = $this->wordQuery($text, true, [], $weights ?? '');
 					$ts = [
@@ -265,8 +283,9 @@ class TsQueryBuilder {
 	/**
 	 * @param list<string> $alternatives typo corrections and accent variants, prefix-matched
 	 * @param string $weights tsquery weight labels restricting the fields ("A", "AD"), '' for all
+	 * @param list<string> $synonymForms tsquery text from synonymForms(), ORed in as they are
 	 */
-	private function wordQuery(string $word, bool $prefix, array $alternatives = [], string $weights = ''): string {
+	private function wordQuery(string $word, bool $prefix, array $alternatives = [], string $weights = '', array $synonymForms = []): string {
 		$suffix = $prefix ? ':*' . $weights : ($weights === '' ? '' : ':' . $weights);
 		$forms = [$this->literal($word) . $suffix];
 
@@ -278,8 +297,40 @@ class TsQueryBuilder {
 		foreach ($alternatives as $alternative) {
 			$forms[] = $this->literal($alternative) . ':*' . $weights;
 		}
+		array_push($forms, ...$synonymForms);
 
 		return count($forms) === 1 ? $forms[0] : '(' . implode(') | (', $forms) . ')';
+	}
+
+	/**
+	 * tsquery text for each synonym: one word, or the words of a phrase joined with <->.
+	 * Words of MIN_SYNONYM_PREFIX_LENGTH letters or more are prefix-matched. Turkish gets
+	 * the same dotted/dotless I mapping as typed words.
+	 *
+	 * @param list<string> $synonyms
+	 * @return list<string>
+	 */
+	private function synonymForms(array $synonyms, string $language, string $weights): array {
+		$forms = [];
+		foreach ($synonyms as $synonym) {
+			$synonym = $this->cleanInput($synonym);
+			if ($language === 'turkish') {
+				$synonym = strtr($synonym, ['I' => 'ı', 'İ' => 'i']);
+			}
+			$words = [];
+			foreach (preg_split('/\s+/u', $synonym, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+				$word = $this->trimTerm($word);
+				if ($word === '') {
+					continue;
+				}
+				$suffix = mb_strlen($word) >= self::MIN_SYNONYM_PREFIX_LENGTH ? ':*' . $weights : ($weights === '' ? '' : ':' . $weights);
+				$words[] = $this->literal($word) . $suffix;
+			}
+			if ($words !== []) {
+				$forms[] = implode(' <-> ', $words);
+			}
+		}
+		return $forms;
 	}
 
 	/** @return list<array<int, string>> regex matches: [1] phrase operator, [2] phrase, [3] word operator, [4] word */
