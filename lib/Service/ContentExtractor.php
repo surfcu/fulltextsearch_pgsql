@@ -20,6 +20,8 @@ use ZipArchive;
  *  - OpenDocument and Office Open XML files go to OfficeExtractor,
  *  - PDFs go through `pdftotext` (poppler-utils) when it is installed, and through the
  *    bundled smalot/pdfparser otherwise (slower and hungrier, but pure PHP),
+ *  - ASCII DXF drawings go to DxfExtractor, and DWG drawings too after `dwg2dxf`
+ *    (LibreDWG) has converted them, when it is installed,
  *  - anything else is indexed without content and reported as a warning.
  */
 class ContentExtractor {
@@ -55,9 +57,18 @@ class ContentExtractor {
 	private const PDF_PARSER_MAX_BYTES = 64 * 1024 * 1024;
 	private const PDF_PARSER_MEMORY_FACTOR = 12;
 
+	/**
+	 * DWG files from AutoCAD R13 (AC1012) on: the version string, then five zero bytes.
+	 * Older drawings are not recognised; dwg2dxf reads them poorly anyway.
+	 */
+	private const DWG_PATTERN = '/\AAC10(?:1[2-9]|[2-9]\d)\x00{5}/';
+	/** dwg2dxf is stopped if the DXF it writes grows past this. */
+	private const DWG_MAX_DXF_BYTES = 256 * 1024 * 1024;
+
 	public function __construct(
 		private ConfigService $configService,
 		private OfficeExtractor $officeExtractor = new OfficeExtractor(),
+		private DxfExtractor $dxfExtractor = new DxfExtractor(),
 	) {
 	}
 
@@ -92,6 +103,15 @@ class ContentExtractor {
 		}
 		if (str_starts_with($raw, self::OLE_SIGNATURE)) {
 			return $this->extractLegacyOffice($raw);
+		}
+		if (DxfExtractor::isBinaryDxf($raw)) {
+			return new ExtractedContent('', 'binary DXF drawing indexed without content: save it as ASCII DXF to index its text');
+		}
+		if (preg_match(self::DWG_PATTERN, $raw) === 1) {
+			return $this->extractDwg($raw);
+		}
+		if (DxfExtractor::isAsciiDxf(substr($raw, 0, 4096))) {
+			return $this->extractDxf($raw);
 		}
 		if ($this->looksLikeText($raw)) {
 			$text = $this->toUtf8($raw);
@@ -308,6 +328,78 @@ class ContentExtractor {
 		return implode("\n", $lines);
 	}
 
+	/** Where LibreDWG's dwg2dxf is, or null when it is not installed. */
+	public function findDwg2Dxf(): ?string {
+		return $this->findBinary('dwg2dxf');
+	}
+
+	private function extractDxf(string $raw): ExtractedContent {
+		$stream = fopen('php://temp', 'w+b');
+		if ($stream === false) {
+			return new ExtractedContent('', 'could not buffer the DXF drawing');
+		}
+		try {
+			fwrite($stream, $raw);
+			rewind($stream);
+			return $this->readDxf($stream, 'DXF drawing');
+		} finally {
+			fclose($stream);
+		}
+	}
+
+	/** @param resource $stream */
+	private function readDxf($stream, string $label, ?string $warning = null): ExtractedContent {
+		[$text, $dxfWarning] = $this->dxfExtractor->extract($stream, $this->configService->getMaxContentSize() * 2 + 1);
+		$text = $this->clean($text, false);
+		$warning ??= $dxfWarning;
+		if ($text === '' && $warning === null) {
+			$warning = $label . ' contains no text';
+		}
+		return new ExtractedContent($text, $warning);
+	}
+
+	/**
+	 * DWG through dwg2dxf, when LibreDWG is installed. It writes the DXF to a file in a
+	 * directory only this process can write to, so nothing else can be read in its place.
+	 */
+	private function extractDwg(string $raw): ExtractedContent {
+		$binary = $this->findDwg2Dxf();
+		if ($binary === null) {
+			return new ExtractedContent('', 'DWG drawing indexed without content: install LibreDWG (it provides dwg2dxf) to index text in .dwg files');
+		}
+
+		try {
+			$dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'ftspg-' . bin2hex(random_bytes(16));
+		} catch (Throwable) {
+			return new ExtractedContent('', 'DWG drawing indexed without content: could not create a temporary directory for dwg2dxf');
+		}
+		if (!@mkdir($dir, 0700)) {
+			return new ExtractedContent('', 'DWG drawing indexed without content: could not create a temporary directory for dwg2dxf');
+		}
+		$out = $dir . DIRECTORY_SEPARATOR . 'drawing.dxf';
+		try {
+			[, $failure, $timedOut, $tooLarge] = $this->runTool('dwg2dxf', [$binary, '-o', $out, '{file}'], $raw, self::TOOL_TIMEOUT_SECONDS, $out, self::DWG_MAX_DXF_BYTES);
+			clearstatcache(true, $out);
+			if ($failure !== null || !is_file($out) || is_link($out) || (int)filesize($out) === 0) {
+				return new ExtractedContent('', 'DWG drawing indexed without content: ' . ($failure ?? 'dwg2dxf could not convert it'));
+			}
+			$stream = fopen($out, 'rb');
+			if ($stream === false) {
+				return new ExtractedContent('', 'DWG drawing indexed without content: could not read the output of dwg2dxf');
+			}
+			try {
+				$warning = $timedOut ? 'dwg2dxf timed out, content partially indexed'
+					: ($tooLarge ? 'dwg2dxf output exceeded ' . intdiv(self::DWG_MAX_DXF_BYTES, 1024 * 1024) . ' MB, content partially indexed' : null);
+				return $this->readDxf($stream, 'DWG drawing', $warning);
+			} finally {
+				fclose($stream);
+			}
+		} finally {
+			@unlink($out);
+			@rmdir($dir);
+		}
+	}
+
 	private function utf16(string $ascii): string {
 		return (string)mb_convert_encoding($ascii, 'UTF-16LE', 'ASCII');
 	}
@@ -317,21 +409,25 @@ class ContentExtractor {
 	 * $command is replaced with the copy's path. Output is read until the tool ends, the
 	 * timeout passes, or enough text for max_content_size has arrived.
 	 *
+	 * A tool that writes its result to a file rather than to stdout passes that file as
+	 * $watchFile: the tool is stopped once the file grows past $watchLimit bytes.
+	 *
 	 * $command is an argument list, not a command line: proc_open() starts the binary directly
 	 * and no shell parses anything. The binaries are found on PATH by name or, for pdftotext,
 	 * come from the occ-only, validated pdftotext_path.
 	 *
 	 * @param list<string> $command
-	 * @return array{0: string, 1: ?string, 2: bool} output, failure message (the tool did not
-	 *                                               run, or failed with no output), timed out
+	 * @return array{0: string, 1: ?string, 2: bool, 3: bool} output, failure message (the tool did
+	 *                                                        not run, or failed with no output),
+	 *                                                        timed out, $watchFile too large
 	 */
-	private function runTool(string $label, array $command, string $raw, int $timeout): array {
+	private function runTool(string $label, array $command, string $raw, int $timeout, ?string $watchFile = null, int $watchLimit = 0): array {
 		$tmp = tempnam(sys_get_temp_dir(), 'ftspg');
 		if ($tmp === false || file_put_contents($tmp, $raw) === false) {
 			if ($tmp !== false) {
 				@unlink($tmp);
 			}
-			return ['', 'could not write a temporary file for ' . $label, false];
+			return ['', 'could not write a temporary file for ' . $label, false, false];
 		}
 
 		try {
@@ -339,7 +435,7 @@ class ContentExtractor {
 			$pipes = [];
 			$process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 			if (!is_resource($process)) {
-				return ['', 'could not run ' . $label, false];
+				return ['', 'could not run ' . $label, false, false];
 			}
 
 			// Non-blocking: a tool that hangs or floods stderr must not stall indexing.
@@ -351,8 +447,16 @@ class ContentExtractor {
 			$deadline = microtime(true) + (float)$timeout;
 			$stdoutOpen = true;
 			$stderrOpen = true;
+			$tooLarge = false;
 
-			while (($stdoutOpen || $stderrOpen) && strlen($output) < $limit && microtime(true) < $deadline) {
+			while (($stdoutOpen || $stderrOpen) && ($watchFile !== null || strlen($output) < $limit) && microtime(true) < $deadline) {
+				if ($watchFile !== null) {
+					clearstatcache(true, $watchFile);
+					if (@filesize($watchFile) > $watchLimit) {
+						$tooLarge = true;
+						break;
+					}
+				}
 				$read = [];
 				if ($stdoutOpen) {
 					$read[] = $pipes[1];
@@ -361,6 +465,9 @@ class ContentExtractor {
 					$read[] = $pipes[2];
 				}
 				$remainingUs = max(1, (int)ceil(($deadline - microtime(true)) * 1000000.0));
+				if ($watchFile !== null) {
+					$remainingUs = min($remainingUs, 200000); // look at the file's size often
+				}
 				$sec = intdiv($remainingUs, 1000000);
 				$usec = $remainingUs % 1000000;
 				$write = null;
@@ -378,7 +485,7 @@ class ContentExtractor {
 					if ($chunk === false) {
 						$stdoutOpen = false;
 					} else {
-						if ($chunk !== '') {
+						if ($chunk !== '' && $watchFile === null) {
 							$output .= $chunk;
 						}
 						if (feof($pipes[1])) {
@@ -401,7 +508,7 @@ class ContentExtractor {
 				}
 			}
 
-			$hitLimit = strlen($output) >= $limit;
+			$hitLimit = $watchFile !== null ? $tooLarge : strlen($output) >= $limit;
 			$allEof = !$stdoutOpen && !$stderrOpen;
 			$timedOut = !$hitLimit && !$allEof && microtime(true) >= $deadline;
 			fclose($pipes[1]);
@@ -426,11 +533,16 @@ class ContentExtractor {
 
 			if (!$timedOut && !$hitLimit && $exitCode !== 0 && trim($output) === '') {
 				$reason = trim(strtok($errors, "\n") ?: '');
-				return ['', $label . ' failed (exit code ' . $exitCode . ($reason !== '' ? ': ' . $reason : '') . ')', false];
+				return ['', $label . ' failed (exit code ' . $exitCode . ($reason !== '' ? ': ' . $reason : '') . ')', false, false];
+			}
+			if ($watchFile !== null && !$timedOut && !$tooLarge && $exitCode !== 0) {
+				// The result is in $watchFile; stdout only carries progress messages.
+				$reason = trim(strtok($errors, "\n") ?: '');
+				return ['', $label . ' failed (exit code ' . $exitCode . ($reason !== '' ? ': ' . $reason : '') . ')', false, false];
 			}
 			// Every tool is asked for UTF-8: drop the odd broken sequence rather than let
 			// toUtf8() mistake the whole output for a legacy 8-bit encoding.
-			return [mb_scrub($output, 'UTF-8'), null, $timedOut];
+			return [mb_scrub($output, 'UTF-8'), null, $timedOut, $tooLarge];
 		} finally {
 			@unlink($tmp);
 		}

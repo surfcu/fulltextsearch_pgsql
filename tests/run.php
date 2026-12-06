@@ -16,11 +16,13 @@ use OC\FullTextSearch\Model\DocumentAccess;
 use OC\FullTextSearch\Model\IndexDocument;
 use OCA\FullTextSearch_PgSql\Command\Configure;
 use OCA\FullTextSearch_PgSql\Controller\SettingsController;
+use OCA\FullTextSearch_PgSql\Listener\DrawingContentListener;
 use OCA\FullTextSearch_PgSql\Migration\CreateIndexTable;
 use OCA\FullTextSearch_PgSql\Migration\DropIndexTable;
 use OCA\FullTextSearch_PgSql\Platform\PostgreSQLPlatform;
 use OCA\FullTextSearch_PgSql\Service\ConfigService;
 use OCA\FullTextSearch_PgSql\Service\ContentExtractor;
+use OCA\FullTextSearch_PgSql\Service\DxfExtractor;
 use OCA\FullTextSearch_PgSql\Service\IndexService;
 use OCA\FullTextSearch_PgSql\Service\LanguageDetector;
 use OCA\FullTextSearch_PgSql\Service\SchemaService;
@@ -30,6 +32,7 @@ use OCA\FullTextSearch_PgSql\Service\TsQueryBuilder;
 use OCA\FullTextSearch_PgSql\Service\VocabularyService;
 use OCA\FullTextSearch_PgSql\Tools\Synonyms;
 use OCP\AppFramework\Http;
+use OCP\EventDispatcher\GenericEvent;
 use OCP\FullTextSearch\IFullTextSearchProvider;
 use OCP\FullTextSearch\Model\IIndex;
 use OCP\FullTextSearch\Model\IIndexDocument;
@@ -4749,6 +4752,168 @@ try {
 		$platform->resetIndex('p6p');
 		$config->setConfig(['language' => 'turkish', 'use_trigram' => true, 'typo_correction' => true]);
 	}
+
+	section('D1: text in CAD drawings (DXF, DWG through dwg2dxf, Files provider listener)');
+	$dxfFixture = static fn (string $name): string => (string)file_get_contents(__DIR__ . '/fixtures/' . $name);
+	$r2018 = $dxfFixture('plan-r2018.dxf');
+	$r12 = $dxfFixture('plan-r12.dxf');
+	$dxfText = static fn (string $raw): string => $extractor->extractFromBytes($raw, 'plan.dxf')->text;
+
+	same(true, DxfExtractor::isAsciiDxf($r2018), 'D1: AutoCAD 2018 DXF recognised');
+	same(true, DxfExtractor::isAsciiDxf("999\r\ncomment line\r\n  0\r\nSECTION\r\n"), 'D1: DXF with a 999 comment and CRLF line ends recognised');
+	same(false, DxfExtractor::isAsciiDxf("0 items in this SECTION\nof the report"), 'D1: plain text mentioning SECTION is not a drawing');
+	same(false, DxfExtractor::isAsciiDxf("0,SECTION,1\n2,3,4\n"), 'D1: CSV starting with 0 is not a drawing');
+
+	$text = $dxfText($r2018);
+	foreach (['ZEMİN KAT PLANI', 'Kırklareli Konutları', 'A-101', 'GENEL NOTLAR', 'Tüm ölçüler santimetredir', 'C30/37', '{önemli}', 'Asma tavan kotu +2.80', 'aks arası', 'PAFTA-01 VAZİYET', 'A-DUVAR-BETONARME', 'A-MOBİLYA', '⌀12 donatı açıklık 90° ±5 mm', 'PROJE'] as $expected) {
+		check(str_contains($text, $expected), "D1: AC1032 drawing text contains \"$expected\"");
+	}
+	foreach (['SECTION', 'AcDb', '\\P', '\\f', '\\H', 'LEADER', 'Proje adı?', 'PROJE_ADI', '45000', 'Defpoints', 'OpenSans', '%%'] as $unexpected) {
+		check(!str_contains($text, $unexpected), "D1: AC1032 drawing text has no \"$unexpected\" (group codes, formatting, prompts, measured values, styles)");
+	}
+	same(1, substr_count($text, 'SALON'), 'D1: a room tag repeated 20 times is kept once');
+
+	$text = $dxfText($r12);
+	check(str_contains($text, 'ZEMİN KAT PLANI') && str_contains($text, 'Çatı arası ısı yalıtımı Ω'), "D1: R12 drawing decoded from \$DWGCODEPAGE ANSI_1254, \\U+03A9 escape resolved ($text)");
+
+	$dxf = static fn (string $body, string $header = ''): string => "  0\nSECTION\n  2\nHEADER\n$header  0\nENDSEC\n  0\nSECTION\n  2\nENTITIES\n$body  0\nENDSEC\n  0\nEOF\n";
+	$text = $dxfText($dxf("  0\nMTEXT\n  3\nfirst chunk \\Pof a \n  3\nlong note \n  1\n{\\C1;end}\\Snum/den; \\U+D83D\\U+DE00 %%127%%%\n"));
+	same('first chunk of a long note end num/den 😀 %', $text, 'D1: MTEXT chunks joined in order, \\S fractions, surrogate pairs, %%nnn and %%% decoded');
+	$text = $dxfText($dxf("  0\nACAD_TABLE\n  1\nOda\n  1\nAlan m²\n  0\nDIMENSION\n  1\n<>\n  0\nDIMENSION\n  1\nR<> tip.\n"));
+	same('Oda Alan m² R tip.', $text, 'D1: table cells kept; a measured dimension alone ("<>") adds nothing');
+	$text = $dxfText($dxf("  0\nTEXT\n  1\n\xC7ATI\n", "  9\n\$ACADVER\n  1\nAC1015\n  9\n\$DWGCODEPAGE\n  3\nANSI_1254\n"));
+	same('ÇATI', $text, 'D1: AC1015 string read in its code page');
+	$text = $dxfText($dxf("  0\nTEXT\n  1\nÇatı\n", "  9\n\$ACADVER\n  1\nAC1015\n  9\n\$DWGCODEPAGE\n  3\nANSI_1252\n"));
+	same('Çatı', $text, 'D1: AC1015 string already in UTF-8 is not converted again');
+	$text = $dxfText($dxf("  0\nTEXT\n  1\n" . str_repeat('x', 70000) . " tail\n  0\nTEXT\n  1\nafter the long line\n"));
+	check(str_contains($text, 'after the long line') && !str_contains($text, 'tail'), 'D1: a line over 64 KB is cut and the drawing read on');
+
+	$result = $extractor->extractFromBytes("  0\nSECTION\n  2\nENTITIES\n  0\nTEXT\n  1\nbefore the damage\n  0\nTEXT\nnot a group code\nvalue\n  1\nlost\n", 'broken.dxf');
+	check(str_contains($result->text, 'before the damage') && !str_contains($result->text, 'lost') && str_contains((string)$result->warning, 'damaged'), 'D1: damaged drawing: text up to the damage, with a warning');
+	$result = $extractor->extractFromBytes(DxfExtractor::BINARY_SENTINEL . str_repeat("\x00\x01", 50), 'bin.dxf');
+	check($result->text === '' && str_contains((string)$result->warning, 'binary DXF'), 'D1: binary DXF indexed without content, with a warning');
+	$result = $extractor->extractFromBytes($dxf(''), 'empty.dxf');
+	check($result->text === '' && str_contains((string)$result->warning, 'no text'), 'D1: drawing without text: warning says so');
+
+	$config->setConfig(['max_content_size' => 200]);
+	$many = '';
+	for ($i = 0; $i < 500; $i++) {
+		$many .= "  0\nTEXT\n  1\nlabel number $i\n";
+	}
+	$text = $dxfText($dxf($many));
+	check(strlen($text) <= 200 && str_contains($text, 'label number 0'), 'D1: text capped at max_content_size (' . strlen($text) . ' bytes)');
+	$config->setConfig(['max_content_size' => 512000]);
+
+	$platform->indexDocument(doc('DXF1', 'alice', 'A-101 zemin kat.dxf', $b64($r2018), ['encoded' => IIndexDocument::ENCODED_BASE64]));
+	same(['DXF1'], search($platform, 'alice', 'kırklareli')['ids'], 'D1: indexed drawing found by title-block attribute');
+	same(['DXF1'], search($platform, 'alice', 'yalıtımı')['ids'], 'D1: indexed drawing found by MTEXT note');
+	same(['DXF1'], search($platform, 'alice', 'vaziyet')['ids'], 'D1: indexed drawing found by layout name');
+	same([], search($platform, 'alice', 'AcDbText')['ids'], 'D1: DXF group data is not indexed');
+
+	// DWG: a stand-in dwg2dxf that behaves like LibreDWG's (writes -o <file>, refuses an existing one).
+	$dwg = "AC1032\0\0\0\0\0\x1F" . str_repeat("\x00\x55", 64);
+	same(1, preg_match('/\AAC10/', $dwg), 'D1 setup: DWG magic');
+	$savedPath = (string)getenv('PATH');
+	$realDwg2Dxf = $extractor->findDwg2Dxf();
+	if ($realDwg2Dxf === null) {
+		$result = $extractor->extractFromBytes($dwg, 'plan.dwg');
+		check($result->text === '' && str_contains((string)$result->warning, 'install LibreDWG'), 'D1: DWG without dwg2dxf: warning names LibreDWG');
+	}
+	$stubDir = sys_get_temp_dir() . '/ftspg-dwg2dxf-' . getmypid();
+	@mkdir($stubDir, 0700);
+	$fixturePath = __DIR__ . '/fixtures/plan-r2018.dxf';
+	$writeStub = static function (string $behaviour) use ($stubDir, $fixturePath): void {
+		$script = "#!/bin/sh\n"
+			. "out=''\nwhile [ \$# -gt 1 ]; do case \"\$1\" in -o) out=\"\$2\"; shift 2;; *) shift;; esac; done\n"
+			. "echo \"Reading DWG file \$1\"\n"
+			. "[ -e \"\$out\" ] && { echo \"File not overwritten: \$out, use -y.\" >&2; exit 1; }\n"
+			. $behaviour;
+		file_put_contents($stubDir . '/dwg2dxf', $script);
+		chmod($stubDir . '/dwg2dxf', 0755);
+	};
+	$tempEntries = static fn (): array => glob(sys_get_temp_dir() . '/ftspg*') ?: [];
+	try {
+		putenv('PATH=' . $stubDir . PATH_SEPARATOR . $savedPath);
+		$writeStub('cp ' . escapeshellarg($fixturePath) . " \"\$out\"\necho \"Writing DXF file \$out\"\n");
+		same($stubDir . '/dwg2dxf', $extractor->findDwg2Dxf(), 'D1: dwg2dxf found on PATH');
+		$before = $tempEntries();
+		$result = $extractor->extractFromBytes($dwg, 'plan.dwg');
+		check(str_contains($result->text, 'Kırklareli Konutları') && $result->warning === null, 'D1: DWG converted by dwg2dxf, its text extracted');
+		same($before, $tempEntries(), 'D1: dwg2dxf temporary files and directory removed');
+		same($stubDir . '/dwg2dxf', $statusService->getStatus()['dwg2dxf'], 'D1: status reports dwg2dxf');
+
+		$writeStub("echo 'READ ERROR 0x800' >&2\nexit 1\n");
+		$result = $extractor->extractFromBytes($dwg, 'plan.dwg');
+		check($result->text === '' && str_contains((string)$result->warning, 'dwg2dxf failed (exit code 1: READ ERROR 0x800)'), 'D1: dwg2dxf failure reported with its message: ' . $result->warning);
+		$writeStub("exit 0\n");
+		$result = $extractor->extractFromBytes($dwg, 'plan.dwg');
+		check($result->text === '' && str_contains((string)$result->warning, 'could not convert'), 'D1: dwg2dxf writing nothing: indexed without content');
+		same($before, $tempEntries(), 'D1: temporary files removed after failures too');
+
+		$config->setConfig(['max_content_size' => 200]);
+		try {
+			$writeStub("printf '%2500s\\n' ''\nsleep 0.05\ncp " . escapeshellarg($fixturePath) . " \"\$out\"\n");
+			$result = $extractor->extractFromBytes($dwg, 'plan.dwg');
+			check(str_contains($result->text, 'ZEMİN KAT PLANI') && $result->warning === null, 'D1: verbose dwg2dxf stdout past max_content_size does not abort conversion: ' . ($result->warning ?? 'ok'));
+		} finally {
+			$config->setConfig(['max_content_size' => 512000]);
+		}
+
+		// The Files provider's onFileIndexing event.
+		$writeStub('cp ' . escapeshellarg($fixturePath) . " \"\$out\"\n");
+		$listener = new DrawingContentListener($appConfig, $config, $extractor, $logger);
+		$appConfig->values['search_platform'] = PostgreSQLPlatform::class;
+		$fileDouble = static fn (string $name, string|\Closure $content): object => double(\OCP\Files\File::class, ['getName' => $name, 'getContent' => $content]);
+		$fire = static function (string $name, string|\Closure $content, string $source = 'files_local', string $subject = DrawingContentListener::SUBJECT, string $existing = '') use ($listener, $fileDouble): IndexDocument {
+			$document = doc('LD', 'alice', $name, $existing, ['source' => $source]);
+			$listener->handle(new GenericEvent($subject, ['file' => $fileDouble($name, $content), 'document' => $document]));
+			return $document;
+		};
+		$document = $fire('Zemin Kat.DXF', $r2018);
+		same([$b64($r2018), IIndexDocument::ENCODED_BASE64], [$document->getContent(), $document->isContentEncoded()], 'D1: listener gives a .dxf file its bytes, base64-encoded');
+		same($b64($dwg), $fire('plan.dwg', $dwg)->getContent(), 'D1: listener gives a .dwg file its bytes when dwg2dxf is installed');
+		same('', $fire('notes.bin', 'binary')->getContent(), 'D1: listener ignores other files');
+		same('', $fire('plan.dxf', $r2018, 'files_local', 'Files_FullTextSearch.onSearchRequest')->getContent(), 'D1: listener ignores other events');
+		same('already', $fire('plan.dxf', $r2018, 'files_local', DrawingContentListener::SUBJECT, 'already')->getContent(), 'D1: listener keeps content another app set');
+		same('', $fire('plan.dxf', $r2018, 'files_group_folders')->getContent(), 'D1: team folders follow the provider setting (off by default)');
+		same('', $fire('plan.dxf', $r2018, 'files_external')->getContent(), 'D1: external storage follows the provider setting (off by default)');
+		$appConfig->values['files_external'] = 1;
+		same($b64($r2018), $fire('plan.dxf', $r2018, 'files_external')->getContent(), 'D1: external storage indexed when files_external is 1');
+		unset($appConfig->values['files_external']);
+		same('', $fire('plan.dxf', static fn () => throw new \RuntimeException('locked'))->getContent(), 'D1: unreadable file left without content, no error');
+		$config->setConfig(['index_drawings' => false]);
+		same('', $fire('plan.dxf', $r2018)->getContent(), 'D1: index_drawings off: listener does nothing');
+		$config->setConfig(['index_drawings' => true]);
+		$config->setConfig(['max_content_size' => 0]);
+		try {
+			$read = false;
+			$docZero = $fire('plan.dxf', static function () use (&$read): string {
+				$read = true;
+				throw new \RuntimeException('must not read file when max_content_size is 0');
+			});
+			same(['', false], [$docZero->getContent(), $read], 'D1: max_content_size 0: listener skips reading drawing bytes');
+		} finally {
+			$config->setConfig(['max_content_size' => 512000]);
+		}
+		$appConfig->values['search_platform'] = 'OCA\\FullTextSearch_Elasticsearch\\Platform\\ElasticSearchPlatform';
+		same('', $fire('plan.dxf', $r2018)->getContent(), 'D1: another search platform selected: listener does nothing');
+		$appConfig->values['search_platform'] = PostgreSQLPlatform::class;
+
+		$document = $fire('vaziyet.dwg', $dwg);
+		$platform->indexDocument($document);
+		same(['DXF1', 'LD'], sorted(search($platform, 'alice', 'santimetredir')['ids']), 'D1: drawing given content by the listener is found by its text');
+	} finally {
+		putenv('PATH=' . $savedPath);
+		@unlink($stubDir . '/dwg2dxf');
+		@rmdir($stubDir);
+	}
+	if ($realDwg2Dxf === null) {
+		same('', $fire('plan.dwg', $dwg)->getContent(), 'D1: listener leaves .dwg files alone when dwg2dxf is missing');
+		same($b64($r2018), $fire('plan.dxf', $r2018)->getContent(), 'D1: .dxf files still get content without dwg2dxf');
+	}
+	unset($appConfig->values['search_platform']);
+	same(true, (new ConfigService(new ArrayAppConfig(), $schema))->indexDrawings(), 'D1: index_drawings is on by default');
+	$platform->resetIndex('files');
 
 	section('Y1: search synonyms');
 	$synonymList = "  Betonarme ,BA,  betonarme\n\n# yorum satırı\nyangın   merdiveni, YM\r\nbill of quantities, BOQ, metraj\n";

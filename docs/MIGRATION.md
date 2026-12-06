@@ -38,7 +38,7 @@ Searching keeps working on the Elasticsearch index until you switch the platform
 | Typos | Fuzzy queries | Viewer-scoped accent variants and vocabulary spelling corrections (`pg_trgm`), plus trigram title similarity when nothing matches |
 | Synonyms | Synonym token filter in the index mapping | Equivalence groups in the `synonyms` setting, expanded at search time; no re-indexing |
 | Languages | Analyzer per index | Up to 5 PostgreSQL text search configurations, auto-detected per document |
-| File formats | Anything Apache Tika reads | Text, ODF, OOXML, Office 97–2003 (with `catdoc`), PDF (`pdftotext` or bundled `smalot/pdfparser`) |
+| File formats | Anything Apache Tika reads | Text, ODF, OOXML, Office 97–2003 (with `catdoc`), PDF (`pdftotext` or bundled `smalot/pdfparser`), DXF, DWG (with `dwg2dxf`) |
 | Scaling | Cluster | Shares your database server |
 
 Office 97–2003 formats (`.doc`, `.xls`, `.ppt`) require `catdoc`; OCR for scanned images and PDFs is not supported. Files without extractable text are still found by name, tags and comments.

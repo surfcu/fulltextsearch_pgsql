@@ -22,7 +22,7 @@ class StatusService {
 	/**
 	 * @return array{postgres: bool, table: string, documents: ?int, by_language: ?array<string, int>,
 	 *               words: ?int, pg_trgm: bool, locale_folding: bool, pdftotext: ?string, pdfparser: bool,
-	 *               pdf_tool: ?string, catdoc: ?string}
+	 *               pdf_tool: ?string, catdoc: ?string, dwg2dxf: ?string}
 	 */
 	public function getStatus(): array {
 		$postgres = $this->schemaService->isPostgres();
@@ -38,6 +38,7 @@ class StatusService {
 			'pdfparser' => $this->contentExtractor->pdfParserAvailable(),
 			'pdf_tool' => $this->contentExtractor->pdfTool(),
 			'catdoc' => $this->contentExtractor->findCatdoc(),
+			'dwg2dxf' => $this->contentExtractor->findDwg2Dxf(),
 		];
 	}
 

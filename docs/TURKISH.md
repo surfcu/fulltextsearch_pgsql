@@ -48,6 +48,8 @@ Eş anlamlı terimler yönetici panelinde veya `occ fulltextsearch_pgsql:configu
 
 Eski Office dosyaları (`.doc`, `.xls`, `.ppt`) için sunucuya `catdoc` paketini kurun (`apt install catdoc`); eski kodlamalı (Unicode olmayan) Türkçe arşivler için `catdocrc` dosyasında `source_charset=cp1254` ayarlayın.
 
+CAD çizimlerindeki yazılar da aranır: `.dxf` dosyalarındaki metinler, antet öznitelikleri (proje adı, pafta no), elle yazılmış ölçü metinleri, açıklama okları, tablolar, pafta (layout) ve katman adları. `.dwg` dosyaları için LibreDWG'nin `dwg2dxf` aracı gerekir. AutoCAD 2007 öncesi çizimler `$DWGCODEPAGE` ile belirtilen kod sayfasında (Türkçe için `ANSI_1254`) okunur. Ayrıntılar için [README](../README.md#cad-drawings).
+
 Daha hızlı ve kapsamlı PDF metin çıkarımı için `poppler-utils` paketini kurmanız önerilir (kurulu değilse yerleşik PHP ayrıştırıcısı kullanılır):
 
 ```bash

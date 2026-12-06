@@ -18,6 +18,7 @@ A search platform for Nextcloud's [Full Text Search](https://github.com/nextclou
 - **Several languages at once.** With `turkish,english`, each document is indexed with the stemming of the language it is written in, detected from its stop words, and every search looks in all configured languages.
 - **Access control.** Users only see documents they own or that are shared with them, their groups, or their teams (circles).
 - **Text extraction** for plain text (UTF-8, UTF-16, legacy Windows-1254), OpenDocument and Office Open XML files (odt/ods/odp, docx/xlsx/pptx and their macro-enabled and template variants), Office 97–2003 files (doc/xls/ppt) when `catdoc` is installed, and PDFs: with `pdftotext` when it is installed, with a bundled pure-PHP parser otherwise.
+- **CAD drawings.** Text in DXF files (notes, title-block attributes, dimension text, multileaders, tables, layout and layer names), and in DWG files when LibreDWG's `dwg2dxf` is installed. Search for a sheet number, a project name or a note and find the drawing.
 - **Partial updates.** When only metadata changes (a new share, a rename), the stored text is kept instead of being re-extracted.
 
 ## Requirements
@@ -26,6 +27,7 @@ A search platform for Nextcloud's [Full Text Search](https://github.com/nextclou
 - The **Full Text Search** app plus at least one content provider, e.g. **Full Text Search - Files**
 - The PHP version your Nextcloud release requires (8.1+ for Nextcloud 30, 8.3+ for 35), with `zip` for office documents
 - Optional: `catdoc` for Office 97–2003 files (`apt install catdoc`; it provides `catdoc`, `xls2csv` and `catppt`). Without it, `.doc`, `.xls` and `.ppt` files are indexed by name only.
+- Optional: LibreDWG's `dwg2dxf` for text in `.dwg` drawings (Debian unstable: `apt install libredwg`; openSUSE: `libredwg-tools`; Homebrew: `brew install libredwg`; elsewhere build it from the [release tarball](https://github.com/LibreDWG/libredwg/releases)). `.dxf` drawings need nothing installed.
 - Recommended: `poppler-utils` for faster, more robust PDF text (`apt install poppler-utils`). Without it, a bundled parser ([smalot/pdfparser](https://github.com/smalot/pdfparser)) reads PDFs in PHP.
 - On Docker or Nextcloud AIO, install these tools inside the Nextcloud PHP container rather than on the host OS; see [docs/DOCKER.md](docs/DOCKER.md).
 - Optional: the `pg_trgm` extension for typo tolerance. Since PostgreSQL 13 it is a trusted extension and the app creates it automatically when the Nextcloud database user owns the database. Otherwise a superuser can run `CREATE EXTENSION pg_trgm;` in the Nextcloud database.
@@ -75,7 +77,7 @@ Keep the index current with the live indexer (`occ fulltextsearch:live`, e.g. as
 
 ## Configuration
 
-Administrators can change settings in **Administration settings → Full text search**, under *PostgreSQL search platform*. The panel also shows whether `pg_trgm`, `pdftotext`, `catdoc` and non-ASCII locale case folding are available, which tool reads PDFs, and how many documents are indexed in each language.
+Administrators can change settings in **Administration settings → Full text search**, under *PostgreSQL search platform*. The panel also shows whether `pg_trgm`, `pdftotext`, `catdoc`, `dwg2dxf` and non-ASCII locale case folding are available, which tool reads PDFs, and how many documents are indexed in each language.
 
 <p align="center"><img src="screenshots/admin-settings.png" alt="The PostgreSQL search platform settings: status, languages, matching and content extraction" width="640"></p>
 
@@ -103,6 +105,7 @@ occ fulltextsearch_pgsql:configure '{"language":"turkish,english"}'   # several 
 | `rank_weight_parts` | `20` | The same for comments and other document parts. |
 | `rank_weight_content` | `10` | The same for the document's text. |
 | `synonyms` | *(empty)* | Groups of equivalent search terms, one group per line, terms separated by commas. See [Synonyms](#synonyms). |
+| `index_drawings` | `true` | Give `.dxf` files, and `.dwg` files when `dwg2dxf` is installed, their content when the Files provider indexes them (see [CAD drawings](#cad-drawings)). Off: drawings are indexed by name only, as before. |
 
 The configure command and the admin panel validate every value before saving any. `occ config:app:set` works too but does not validate.
 
@@ -164,6 +167,16 @@ Searches run once per configured language, each against the documents indexed in
 occ fulltextsearch:reset && occ fulltextsearch:index
 ```
 
+### CAD drawings
+
+The Files provider (`files_fulltextsearch`) only reads the bytes of text, PDF, office and zip files, so drawings used to be indexed by name alone. When it indexes a `.dxf` or `.dwg` file, it gives other apps a chance to add content; this app adds the drawing's bytes there and extracts its text like any other file. This happens within the provider's own file size limit and source settings (local files, external storage, team folders), and only while this app is the selected search platform.
+
+From a drawing, the app indexes what a person reads on the sheet: `TEXT` and `MTEXT` (formatting codes removed), title-block attribute values, dimension text that was typed in (not measured values), multileader and table text, text in named block definitions, and layout (sheet) and layer names. A string repeated across the drawing, such as a room tag, is indexed once. DXF files from AutoCAD 2007 on are UTF-8; older ones are read in the code page they name (`$DWGCODEPAGE`, e.g. `ANSI_1254`).
+
+DWG files are converted with `dwg2dxf` first, in a private temporary directory, with the same 60-second timeout as the other tools; a conversion writing more than 256 MB of DXF is stopped and the drawing partially indexed. Without `dwg2dxf`, `.dwg` files stay indexed by name.
+
+Drawings already in the index are read the next time they change. To index existing drawings now, queue them with the [selective re-indexing](docs/DOCKER.md#selective-re-indexing) steps, matching `'\.(dxf|dwg)$'` instead of the Office extensions.
+
 ## Upgrading
 
 Nextcloud runs the app's repair step on upgrade; the index table and its documents are kept.
@@ -205,6 +218,7 @@ A Turkish-language guide is in [docs/TURKISH.md](docs/TURKISH.md).
 | Office Open XML (docx, xlsx, pptx) | Word: body, headers and footers, footnotes, comments, text boxes. Excel: cell text and numbers, formula results, sheet names, comments, text boxes. PowerPoint: slides, speaker notes, comments. SmartArt in all three. Deleted tracked changes, field codes and formulas are left out; a word split across formatting runs stays one word. At most 32 MB per part, 128 MB uncompressed XML in total, and 2,000 entries are read. |
 | Office 97–2003 (doc, xls, ppt) | `catdoc`, `xls2csv` or `catppt` if installed. Recent PowerPoint versions save `.ppt` files `catppt` cannot always read. Password-protected files are indexed by name only. |
 | PDF | `pdftotext` if installed (60 s timeout per file), otherwise the bundled parser (files up to 64 MB, and only when `memory_limit` leaves about 12× the file size free) |
+| CAD drawings (dxf, dwg) | ASCII DXF read directly; DWG (AutoCAD R13 and later) converted with `dwg2dxf` if installed. Text, attributes, typed dimension text, multileaders, tables, layout and layer names. Binary DXF is indexed by name only. See [CAD drawings](#cad-drawings). |
 | Scanned PDFs, images, other binaries | Title, tags and comments only; logged as a warning |
 
 Which files are sent for indexing at all (size limits, external storage, etc.) is decided by the Files provider's own settings.
@@ -214,7 +228,8 @@ Which files are sent for indexing at all (size limits, external storage, etc.) i
 - Ranking is good but simpler than Elasticsearch's BM25; field weights are global, not per search.
 - Synonyms are equivalence groups only (no one-way `a => b` rules), and a multi-word synonym typed without quotes is not expanded.
 - Each document is indexed in one language. A document mixing two languages gets the one with more stop words in its first 2,000 characters; words in the other are still found, without that language's stemming. Documents keep the language they were indexed with until they are reindexed.
-- No OCR. Office 97–2003 files need `catdoc`.
+- No OCR. Office 97–2003 files need `catdoc`, DWG drawings `dwg2dxf`.
+- Drawings: binary DXF files and DWG files older than AutoCAD R13 are indexed by name only; text drawn as geometry (exploded text, hatches, raster title blocks) cannot be read.
 - Excerpts are generated from at most `max_content_size` bytes of each document.
 - Corrections are applied silently: the Full Text Search interface has no place for a "did you mean …" hint.
 - Only words of three letters or more get accent variants, and four or more get spelling corrections. Both only suggest words present in documents the searching user can open under the active filters, and spelling correction runs on page 1 when the uncorrected search returns fewer results than the requested page size (and the word does not already match a visible document).
@@ -251,7 +266,7 @@ composer cs:check         # Nextcloud coding standard (composer cs:fix applies i
 FTSPG_TEST_DSN="pgsql:host=localhost;dbname=fts_test;user=postgres;password=postgres" composer test
 ```
 
-The integration tests run against a real, disposable PostgreSQL database with a UTF-8 locale (Turkish lowercasing depends on it). With `poppler-utils` and `catdoc` installed they also extract real PDF and Office 97–2003 files; without them, they check the warnings instead. The Office 97–2003 samples in `tests/fixtures` come from Apache Tika (Apache-2.0) and are not part of the app archive. CI runs Psalm against the Nextcloud 30, 34 and 35 APIs, checks the coding standard, and runs the integration tests on PHP 8.1 through 8.5 with PostgreSQL 13, 16, 17 and 18.
+The integration tests run against a real, disposable PostgreSQL database with a UTF-8 locale (Turkish lowercasing depends on it). With `poppler-utils` and `catdoc` installed they also extract real PDF and Office 97–2003 files; without them, they check the warnings instead. The Office 97–2003 samples in `tests/fixtures` come from Apache Tika (Apache-2.0) and are not part of the app archive; the DXF samples are generated by `tests/fixtures/make-dxf-fixtures.py` (needs `ezdxf`), and DWG conversion is tested with a stand-in `dwg2dxf`. CI runs Psalm against the Nextcloud 30, 34 and 35 APIs, checks the coding standard, and runs the integration tests on PHP 8.1 through 8.5 with PostgreSQL 13, 16, 17 and 18.
 
 `tests/live/run.sh` goes further: CI installs real Nextcloud 30, 34 and 35 servers on PostgreSQL with Full Text Search and the Files provider, runs the framework's own `occ fulltextsearch:test`, then indexes and searches real files: text, Office documents (including a word split across formatting runs and a Word 97–2003 file), and PDFs through both `pdftotext` and the bundled parser. It also indexes English and Turkish documents side by side with two languages configured, checks that nothing from the app reaches `nextcloud.log` as a warning or error, and covers both a database the Nextcloud user owns (`pg_trgm` enabled by the app) and one it doesn't (trigram features off).
 

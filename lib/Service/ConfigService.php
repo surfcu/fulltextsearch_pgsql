@@ -31,6 +31,7 @@ class ConfigService {
 	public const RANK_WEIGHT_PARTS = 'rank_weight_parts';
 	public const RANK_WEIGHT_CONTENT = 'rank_weight_content';
 	public const SYNONYMS = 'synonyms';
+	public const INDEX_DRAWINGS = 'index_drawings';
 
 	/**
 	 * Ranking weight settings in PostgreSQL's ts_rank weight order: D (content), C (parts),
@@ -67,6 +68,8 @@ class ConfigService {
 		self::RANK_WEIGHT_CONTENT => 10,
 		// Groups of equivalent search terms, one group per line (see Tools\Synonyms).
 		self::SYNONYMS => '',
+		// Index the text of .dxf files, and of .dwg files when LibreDWG's dwg2dxf is installed.
+		self::INDEX_DRAWINGS => true,
 	];
 
 	/** @var non-empty-list<string>|null */
@@ -98,6 +101,7 @@ class ConfigService {
 			self::RANK_WEIGHT_PARTS => $this->getRankWeight(self::RANK_WEIGHT_PARTS),
 			self::RANK_WEIGHT_CONTENT => $this->getRankWeight(self::RANK_WEIGHT_CONTENT),
 			self::SYNONYMS => $this->getSynonyms(),
+			self::INDEX_DRAWINGS => $this->indexDrawings(),
 		];
 	}
 
@@ -149,7 +153,7 @@ class ConfigService {
 			$writes[] = fn () => $this->appConfig->setValueString(Application::APP_ID, self::LANGUAGE, $value);
 		}
 
-		foreach ([self::USE_TRIGRAM, self::TYPO_CORRECTION] as $key) {
+		foreach ([self::USE_TRIGRAM, self::TYPO_CORRECTION, self::INDEX_DRAWINGS] as $key) {
 			if (!array_key_exists($key, $config)) {
 				continue;
 			}
@@ -289,6 +293,10 @@ class ConfigService {
 
 	public function useTypoCorrection(): bool {
 		return $this->appConfig->getValueBool(Application::APP_ID, self::TYPO_CORRECTION, self::DEFAULTS[self::TYPO_CORRECTION]);
+	}
+
+	public function indexDrawings(): bool {
+		return $this->appConfig->getValueBool(Application::APP_ID, self::INDEX_DRAWINGS, self::DEFAULTS[self::INDEX_DRAWINGS]);
 	}
 
 	public function getMaxResults(): int {
