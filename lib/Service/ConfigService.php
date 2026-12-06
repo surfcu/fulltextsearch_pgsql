@@ -293,7 +293,7 @@ class ConfigService {
 		if (!in_array($key, self::RANK_WEIGHTS, true)) {
 			throw new InvalidArgumentException('Unknown ranking weight: ' . $key);
 		}
-		$value = $this->appConfig->getValueInt(Application::APP_ID, $key, (int)self::DEFAULTS[$key]);
+		$value = $this->appConfig->getValueInt(Application::APP_ID, $key, self::DEFAULTS[$key]);
 		return max(0, min(100, $value));
 	}
 
