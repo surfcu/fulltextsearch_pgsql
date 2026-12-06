@@ -44,6 +44,8 @@ occ fulltextsearch:reset && occ fulltextsearch:index
 
 Her belge, içeriğindeki *ve*, *için*, *the*, *which* gibi sık kelimelere bakılarak kendi dilinde dizinlenir ve her arama iki dilde birden yapılır. Metni olmayan ya da çok kısa belgeler (yalnızca dosya adı) ana dilde dizinlenir. Aynı ayar **Yönetim ayarları → Tam metin arama** sayfasından da yapılabilir.
 
+Eş anlamlı terimler yönetici panelinde veya `occ fulltextsearch_pgsql:configure --synonyms-file=dosya.txt` ile tanımlanır: her satıra bir grup, terimler virgülle ayrılır (`betonarme, BA` veya `yangın merdiveni, YM`). Gruptaki herhangi bir terimle yapılan arama diğerlerini de bulur; büyük/küçük harf ve Türkçe karakterler fark etmez, yeniden dizinleme gerekmez. Birden çok kelimeli bir terim tırnak içinde aranınca genişletilir. Ayrıntılar için [README](../README.md#synonyms).
+
 Eski Office dosyaları (`.doc`, `.xls`, `.ppt`) için sunucuya `catdoc` paketini kurun (`apt install catdoc`); eski kodlamalı (Unicode olmayan) Türkçe arşivler için `catdocrc` dosyasında `source_charset=cp1254` ayarlayın.
 
 Daha hızlı ve kapsamlı PDF metin çıkarımı için `poppler-utils` paketini kurmanız önerilir (kurulu değilse yerleşik PHP ayrıştırıcısı kullanılır):

@@ -36,6 +36,7 @@ Searching keeps working on the Elasticsearch index until you switch the platform
 | Partial words | Depends on analyzer | Words always match as prefixes |
 | Ranking | BM25 | `ts_rank_cd` with title > tags > parts > content weights (adjustable with `rank_weight_*`), BM25 inverse-document-frequency (rarity) weighting across visible documents on multi-word searches, and all-word matches first |
 | Typos | Fuzzy queries | Viewer-scoped accent variants and vocabulary spelling corrections (`pg_trgm`), plus trigram title similarity when nothing matches |
+| Synonyms | Synonym token filter in the index mapping | Equivalence groups in the `synonyms` setting, expanded at search time; no re-indexing |
 | Languages | Analyzer per index | Up to 5 PostgreSQL text search configurations, auto-detected per document |
 | File formats | Anything Apache Tika reads | Text, ODF, OOXML, Office 97–2003 (with `catdoc`), PDF (`pdftotext` or bundled `smalot/pdfparser`) |
 | Scaling | Cluster | Shares your database server |

@@ -43,6 +43,7 @@ The framework calls the platform through `OCP\FullTextSearch\IFullTextSearchPlat
 | `Service\VocabularyService` | Manages `ftspg_<prefix>words` and resolves viewer-scoped accent variants and spelling corrections. |
 | `Service\AccessTokens` | Encodes document access and the viewer's identity as comparable tokens. |
 | `Service\ConfigService` | Validated settings stored in app config. |
+| `Tools\Synonyms` | Validates and normalises the `synonyms` setting and maps each term's folded key to the other terms of its groups. |
 | `Service\LanguageDetector` | Picks a document's language among the configured ones by counting each language's stop words with `ts_debug`. |
 | `Service\OfficeExtractor` | Reads ODF (`content.xml` and `styles.xml`) and OOXML parts with `XMLReader`, breaking words at paragraph, cell, line, and annotation/note boundaries. |
 | `Command\Configure` | `occ fulltextsearch_pgsql:configure`. |
@@ -145,6 +146,8 @@ User text first goes through `cleanInput()` to scrub invalid UTF-8 and strip NUL
 - **all**: every positive term ANDed. Rows matching it sort first, so precise matches are never buried under partial ones.
 
 Required terms, phrases, and `all` predicates wrap each term in `(numnode(ts) = 0 OR predicate)` so stopwords (`numnode = 0`) are skipped rather than forcing an `AND` to false (falling back to optional terms if every required term is a stopword); because `numnode()` receives bound constants, PostgreSQL folds it at planning time and keeps using the GIN index.
+
+**Synonyms.** A positive word or quoted phrase whose `Synonyms::key()` (lowercased, accent-folded, single-spaced) is a term of a synonym group has the group's other terms ORed in, the way typo alternatives are: `('ba':*) | ('betonarme':*)`. A multi-word synonym becomes `'yangın':* <-> 'merdiveni':*`; synonym words of four or more letters carry `:*`, shorter ones (abbreviations) match exactly; field weights from limited fields are appended as for typed words. For a phrase, `phraseto_tsquery(…) || to_tsquery(…synonyms…)`. Both are guarded with `numnode()` of the typed term so a stopword stays empty. Excluded terms are not expanded. Synonym terms reach the database only as bound parameters quoted as tsquery literals. The map is parsed once per request from app config, so a change applies to the next search without re-indexing; PostgreSQL's file-based synonym and thesaurus dictionaries would need server files and a rebuild of every row's `tsv`.
 
 The query pages inside a subquery and computes `count(*) OVER ()` for the total; when a page past the end (`page > 1`) returns no rows, `fullTextCount()` runs once so `total` stays accurate instead of dropping to zero. `ts_headline` then runs only on the returned page. Excerpts are plain text (no markup), split into fragments.
 

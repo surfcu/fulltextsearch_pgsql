@@ -6,6 +6,7 @@ namespace OCA\FullTextSearch_PgSql\Service;
 
 use InvalidArgumentException;
 use OCA\FullTextSearch_PgSql\AppInfo\Application;
+use OCA\FullTextSearch_PgSql\Tools\Synonyms;
 use OCP\IAppConfig;
 use Psr\Log\LoggerInterface;
 
@@ -29,6 +30,7 @@ class ConfigService {
 	public const RANK_WEIGHT_TAGS = 'rank_weight_tags';
 	public const RANK_WEIGHT_PARTS = 'rank_weight_parts';
 	public const RANK_WEIGHT_CONTENT = 'rank_weight_content';
+	public const SYNONYMS = 'synonyms';
 
 	/**
 	 * Ranking weight settings in PostgreSQL's ts_rank weight order: D (content), C (parts),
@@ -63,11 +65,16 @@ class ConfigService {
 		self::RANK_WEIGHT_TAGS => 40,
 		self::RANK_WEIGHT_PARTS => 20,
 		self::RANK_WEIGHT_CONTENT => 10,
+		// Groups of equivalent search terms, one group per line (see Tools\Synonyms).
+		self::SYNONYMS => '',
 	];
 
 	/** @var non-empty-list<string>|null */
 	private ?array $cachedLanguages = null;
 	private ?string $lastRawLanguage = null;
+	/** @var array<array-key, list<string>>|null */
+	private ?array $cachedSynonyms = null;
+	private ?string $lastRawSynonyms = null;
 
 	public function __construct(
 		private IAppConfig $appConfig,
@@ -90,6 +97,7 @@ class ConfigService {
 			self::RANK_WEIGHT_TAGS => $this->getRankWeight(self::RANK_WEIGHT_TAGS),
 			self::RANK_WEIGHT_PARTS => $this->getRankWeight(self::RANK_WEIGHT_PARTS),
 			self::RANK_WEIGHT_CONTENT => $this->getRankWeight(self::RANK_WEIGHT_CONTENT),
+			self::SYNONYMS => $this->getSynonyms(),
 		];
 	}
 
@@ -189,6 +197,16 @@ class ConfigService {
 				throw new InvalidArgumentException(self::PDF_EXTRACTOR . ' must be one of: ' . implode(', ', self::PDF_EXTRACTORS));
 			}
 			$writes[] = fn () => $this->appConfig->setValueString(Application::APP_ID, self::PDF_EXTRACTOR, $extractor);
+		}
+
+		if (array_key_exists(self::SYNONYMS, $config)) {
+			$value = $config[self::SYNONYMS];
+			if (!is_string($value) && !is_array($value)) {
+				throw new InvalidArgumentException(self::SYNONYMS . ' must be text, one group of terms per line, or a list of such lines');
+			}
+			/** @var string|list<mixed> $value */
+			$synonyms = Synonyms::normalize(is_array($value) ? array_values($value) : $value);
+			$writes[] = fn () => $this->appConfig->setValueString(Application::APP_ID, self::SYNONYMS, $synonyms);
 		}
 
 		foreach ($writes as $write) {
@@ -304,6 +322,31 @@ class ConfigService {
 	public function getRankWeightsLiteral(): string {
 		$weights = array_map(fn (string $key): string => (string)($this->getRankWeight($key) / 100), self::RANK_WEIGHTS);
 		return '{' . implode(',', $weights) . '}';
+	}
+
+	/** The synonyms setting as stored: one normalised group per line. */
+	public function getSynonyms(): string {
+		return $this->appConfig->getValueString(Application::APP_ID, self::SYNONYMS, self::DEFAULTS[self::SYNONYMS]);
+	}
+
+	/**
+	 * Each synonym term's lookup key mapped to the other terms of its groups. A stored value
+	 * that no longer validates (edited with occ config:app:set) is ignored with a warning.
+	 *
+	 * @return array<array-key, list<string>>
+	 */
+	public function getSynonymMap(): array {
+		$raw = $this->getSynonyms();
+		if ($raw !== $this->lastRawSynonyms || $this->cachedSynonyms === null) {
+			try {
+				$this->cachedSynonyms = $raw === '' ? [] : Synonyms::map(Synonyms::normalize($raw));
+			} catch (InvalidArgumentException $e) {
+				$this->logger?->warning('Ignoring invalid synonyms setting: ' . $e->getMessage());
+				$this->cachedSynonyms = [];
+			}
+			$this->lastRawSynonyms = $raw;
+		}
+		return $this->cachedSynonyms;
 	}
 
 	public function getPdfToTextPath(): string {

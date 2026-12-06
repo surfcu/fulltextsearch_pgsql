@@ -12,6 +12,7 @@ A search platform for Nextcloud's [Full Text Search](https://github.com/nextclou
 - **Substring matching in titles.** A word of three or more letters also matches anywhere inside a title: `butce` finds *YillikButceRaporu.xlsx*. These matches rank below normal word matches. Needs `pg_trgm`.
 - **Query syntax** (the Full Text Search framework's standard, same as the Elasticsearch platform): plain words are optional and any of them can match, `+word` is required, `-word` is excluded, `"exact phrase"` works with or without `+`/`-`. Documents containing every word are always listed before partial matches. Queries made only of exclusions or stopwords return nothing rather than everything.
 - **Diacritics optional.** `calisma` finds *çalışma*, `sozlesme` finds *sözleşme*, and the other way round, from a vocabulary of every indexed word.
+- **Synonyms.** Groups of terms that mean the same, such as `betonarme, BA` or `bill of quantities, BOQ, metraj`: a search for any of them finds the others. Set by administrators; no re-indexing.
 - **Typo correction.** Misspelled words are corrected against the same vocabulary, including swapped letters: `recieve` finds *receive*, `rpaor` finds *rapor*. The original word is still searched too, so nothing that matched before is lost. Needs `pg_trgm`. If nothing matches at all, titles are also searched by similarity.
 - **Any language your PostgreSQL ships**, including Turkish, with correct dotted/dotless I handling (see below).
 - **Several languages at once.** With `turkish,english`, each document is indexed with the stemming of the language it is written in, detected from its stop words, and every search looks in all configured languages.
@@ -101,6 +102,7 @@ occ fulltextsearch_pgsql:configure '{"language":"turkish,english"}'   # several 
 | `rank_weight_tags` | `40` | The same for tags. |
 | `rank_weight_parts` | `20` | The same for comments and other document parts. |
 | `rank_weight_content` | `10` | The same for the document's text. |
+| `synonyms` | *(empty)* | Groups of equivalent search terms, one group per line, terms separated by commas. See [Synonyms](#synonyms). |
 
 The configure command and the admin panel validate every value before saving any. `occ config:app:set` works too but does not validate.
 
@@ -113,6 +115,33 @@ occ fulltextsearch_pgsql:configure '{"rank_weight_title":40,"rank_weight_content
 ```
 
 Weights only order results; they never decide what is found. A field weighted `0` is still searched, its matches just add nothing to the score. Documents containing every search word still come first, and on searches of several words each word's rarity is weighed as before. Changes apply to the next search; no re-indexing is needed.
+
+### Synonyms
+
+Write one group of terms that mean the same per line, separated by commas, in the admin panel or in a file:
+
+```text
+# Lines starting with # are comments
+betonarme, BA
+yangın merdiveni, YM
+bill of quantities, BOQ, metraj
+```
+
+```bash
+occ fulltextsearch_pgsql:configure --synonyms-file=synonyms.txt
+occ fulltextsearch_pgsql:configure '{"synonyms":["betonarme, BA","yangın merdiveni, YM"]}'
+occ fulltextsearch_pgsql:configure '{"synonyms":""}'   # remove them all
+```
+
+A search for any term of a group also finds documents containing the others; both are ranked as normal matches. Groups are expanded when a search is made, so changes take effect on the next search and need no re-indexing.
+
+- Case and accents do not matter when a search term is looked up: `YANGIN` and `yangin` find the group of `yangın`.
+- Synonyms of four letters or more match as prefixes, like typed words, so `YM` also finds *yangın merdivenleri*. Shorter ones, usually abbreviations such as `BA`, match only as whole words.
+- A term of several words matches as a phrase. To expand it, search for it in quotes: `"yangın merdiveni"` also finds `YM`. Without quotes, its words are searched one by one.
+- Required terms (`+BA`) are expanded; excluded ones (`-BA`) exclude only themselves. A stopword finds nothing, even when it has synonyms.
+- Synonyms are the same for every language. At most 1,000 groups of up to 20 terms (64 KB). A term appearing in several groups is expanded with all of them, up to 20 terms.
+
+PostgreSQL's own synonym and thesaurus dictionaries are not used: they need files on the database server, which managed and containerised databases do not allow, and a re-index after every change.
 
 ### Typo correction vocabulary
 
@@ -182,7 +211,8 @@ Which files are sent for indexing at all (size limits, external storage, etc.) i
 
 ## Limitations
 
-- Ranking is good but simpler than Elasticsearch's BM25; there are no synonyms. Field weights are global, not per search.
+- Ranking is good but simpler than Elasticsearch's BM25; field weights are global, not per search.
+- Synonyms are equivalence groups only (no one-way `a => b` rules), and a multi-word synonym typed without quotes is not expanded.
 - Each document is indexed in one language. A document mixing two languages gets the one with more stop words in its first 2,000 characters; words in the other are still found, without that language's stemming. Documents keep the language they were indexed with until they are reindexed.
 - No OCR. Office 97–2003 files need `catdoc`.
 - Excerpts are generated from at most `max_content_size` bytes of each document.

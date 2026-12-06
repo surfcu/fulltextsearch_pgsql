@@ -77,6 +77,15 @@ $config = $_['config'];
 				value="<?php p((string)$config['search_timeout']); ?>">
 		</p>
 
+		<p class="ftspg-field ftspg-field-wide">
+			<label for="ftspg-synonyms"><?php p($l->t('Synonyms')); ?></label>
+			<textarea id="ftspg-synonyms" name="synonyms" rows="6" spellcheck="false"
+				placeholder="<?php p("betonarme, BA\nyangın merdiveni, YM\nbill of quantities, BOQ, metraj"); ?>"><?php p($config['synonyms']); ?></textarea>
+		</p>
+		<p class="settings-hint">
+			<?php p($l->t('One group of terms that mean the same per line, separated by commas. Searching for any of them also finds the others; case and accents do not matter. A term of several words matches as a phrase, and is expanded when searched in quotes. Takes effect immediately, no re-indexing needed.')); ?>
+		</p>
+
 		<h3><?php p($l->t('Ranking')); ?></h3>
 		<p class="settings-hint">
 			<?php p($l->t('How much a match in each part of a document counts when ordering results, from 0 to 100. Documents containing every search word still come first. The defaults are PostgreSQL\'s own: a word in the title counts ten times as much as in the text.')); ?>

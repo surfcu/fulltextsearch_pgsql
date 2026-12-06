@@ -14,6 +14,7 @@ namespace OCA\FullTextSearch_PgSql\Tests;
 
 use OC\FullTextSearch\Model\DocumentAccess;
 use OC\FullTextSearch\Model\IndexDocument;
+use OCA\FullTextSearch_PgSql\Command\Configure;
 use OCA\FullTextSearch_PgSql\Controller\SettingsController;
 use OCA\FullTextSearch_PgSql\Migration\CreateIndexTable;
 use OCA\FullTextSearch_PgSql\Migration\DropIndexTable;
@@ -27,6 +28,7 @@ use OCA\FullTextSearch_PgSql\Service\SearchService;
 use OCA\FullTextSearch_PgSql\Service\StatusService;
 use OCA\FullTextSearch_PgSql\Service\TsQueryBuilder;
 use OCA\FullTextSearch_PgSql\Service\VocabularyService;
+use OCA\FullTextSearch_PgSql\Tools\Synonyms;
 use OCP\AppFramework\Http;
 use OCP\FullTextSearch\IFullTextSearchProvider;
 use OCP\FullTextSearch\Model\IIndex;
@@ -4746,6 +4748,125 @@ try {
 	} finally {
 		$platform->resetIndex('p6p');
 		$config->setConfig(['language' => 'turkish', 'use_trigram' => true, 'typo_correction' => true]);
+	}
+
+	section('Y1: search synonyms');
+	$synonymList = "  Betonarme ,BA,  betonarme\n\n# yorum satırı\nyangın   merdiveni, YM\r\nbill of quantities, BOQ, metraj\n";
+	$expectedSynonyms = "Betonarme, BA\n# yorum satırı\nyangın merdiveni, YM\nbill of quantities, BOQ, metraj";
+	same('', $config->getConfig()['synonyms'], 'Y1: no synonyms by default');
+	foreach ([
+		'single term' => ["betonarme\n", 'line 1: a group needs at least two different terms'],
+		'same term twice' => ["BA, ba, Bá\n", 'line 1: a group needs at least two different terms'],
+		'punctuation only' => ["ok, --\n", 'line 1: "--" has no letters or digits'],
+		'long term' => ['a, ' . str_repeat('b', 101), 'line 1: a term is longer than 100 characters'],
+		'many words' => ['a, one two three four five six seven', 'has more than 6 words'],
+		'big group' => [implode(', ', array_map(static fn (int $i): string => "t$i", range(1, 21))), 'a group has at most 20 terms'],
+		'too many groups' => [str_repeat("x, y\n", 1001), 'at most 1000 groups'],
+		'too large' => [str_repeat('a', 65537), 'at most 65536 bytes'],
+		'not UTF-8' => ["caf\xE9, coffee", 'valid UTF-8'],
+		'not text' => [42, 'synonyms must be text'],
+		'list with null' => [['betonarme, BA', null], 'line 2: must be a string'],
+		'list with nested array' => [['betonarme, BA', ['nested']], 'line 2: must be a string'],
+		'list with int' => [['betonarme, BA', 42], 'line 2: must be a string'],
+		'list with bool' => [['betonarme, BA', true], 'line 2: must be a string'],
+	] as $case => [$value, $message]) {
+		try {
+			$config->setConfig(['synonyms' => $value, 'max_results' => 7]);
+			check(false, "Y1: invalid synonyms rejected ($case)");
+		} catch (\InvalidArgumentException $e) {
+			check(str_contains($e->getMessage(), $message), "Y1: invalid synonyms rejected ($case): " . $e->getMessage());
+		}
+	}
+	same(100, $config->getMaxResults(), 'Y1: rejected synonyms leave the other settings unchanged');
+	$config->setConfig(['synonyms' => explode("\n", $synonymList)]);
+	same($expectedSynonyms, $config->getConfig()['synonyms'], 'Y1: a list of lines is accepted and normalised');
+	$config->setConfig(['synonyms' => "a, b\x07c\u{200B}d"]);
+	same('a, b c d', $config->getSynonyms(), 'Y1: control and format characters dropped');
+
+	same(['betonarme' => ['BA'], 'ba' => ['Betonarme', 'cast in situ'], 'cast in situ' => ['BA']], Synonyms::map(Synonyms::normalize("Betonarme, BA\nBA, cast   in situ")), 'Y1: a term in two groups gets the terms of both');
+	$many = Synonyms::map(implode("\n", array_map(static fn (int $i): string => "hub, s$i", range(1, 30))));
+	same(Synonyms::MAX_EXPANSIONS, count($many['hub']), 'Y1: expansions of one term are capped');
+	same('yangin merdiveni', Synonyms::key("  YANGIN \t merdiveni "), 'Y1: lookup keys ignore case, accents and spacing');
+	same('istanbul', Synonyms::key('İSTANBUL'), 'Y1: lookup key of a dotted capital İ');
+
+	$compiled = (new TsQueryBuilder())->build("o'neill", 'english', false, [], null, Synonyms::map("o'neill, O'Brien & co | x"));
+	check($compiled !== null && in_array("('o''neill':*) | ('O''Brien':* <-> 'co' <-> 'x')", $compiled->params, true), 'Y1: synonym terms are quoted tsquery literals, operators dropped, short words exact: ' . json_encode($compiled?->params));
+
+	$language = $config->getLanguage();
+	$config->setConfig(['language' => 'turkish', 'use_trigram' => true, 'typo_correction' => true, 'synonyms' => '']);
+	try {
+		$y1 = ['provider' => 'y1p'];
+		foreach ([
+			['Y_BA', 'Perde detayı', 'BA perde donatısı ölçek 1/50'],
+			['Y_BET', 'Kesit', 'Betonarme perde ve kiriş detayları'],
+			['Y_YM', 'Kat planı', 'Yangın merdivenleri ve kaçış yolları gösterilmiştir'],
+			['Y_YMABBR', 'Pafta listesi', 'YM aksı ve döşeme'],
+			['Y_BOQ', 'Teklif', 'BOQ revizyon üç'],
+			['Y_MET', 'Hakediş', 'Metraj cetveli güncellendi'],
+		] as [$id, $title, $content]) {
+			$platform->indexDocument(doc($id, 'alice', $title, $content, [], 'y1p'));
+		}
+		$ids = static fn (string $q, array $opts = []): array => sorted(search($platform, 'alice', $q, $opts + ['provider' => 'y1p'])['ids']);
+
+		same(['Y_BET'], $ids('betonarme'), 'Y1 setup: without synonyms only the document saying betonarme');
+		$config->setConfig(['synonyms' => $synonymList]);
+		same(['Y_BA', 'Y_BET'], $ids('betonarme'), 'Y1: betonarme also finds BA');
+		same(['Y_BA', 'Y_BET'], $ids('BA'), 'Y1: BA also finds betonarme');
+		same(['Y_BA', 'Y_BET'], $ids('BETONARME'), 'Y1: case does not matter');
+		same(['Y_YM', 'Y_YMABBR'], $ids('YM'), 'Y1: abbreviation finds the multi-word synonym, inflected (merdivenleri)');
+		same(['Y_YMABBR'], $ids('"yangın merdiveni"'), 'Y1: a quoted multi-word term finds its abbreviation (the typed phrase itself stays exact)');
+		same(['Y_YMABBR'], $ids('"YANGIN MERDİVENİ"'), 'Y1: quoted, in capitals');
+		same(['Y_YM'], $ids('yangın merdiveni'), 'Y1: unquoted words are expanded one by one, not as a phrase');
+		same(['Y_BOQ', 'Y_MET'], $ids('metraj'), 'Y1: metraj finds BOQ');
+		same(['Y_BOQ', 'Y_MET'], $ids('"bill of quantities"'), 'Y1: a phrase found in no document still finds its synonyms');
+		same(['Y_BA', 'Y_BET'], $ids('+betonarme +perde'), 'Y1: required terms are expanded');
+		same(['Y_BET'], $ids('perde -BA'), 'Y1: excluded terms are not expanded');
+		same([], $ids('betonarme', ['limit' => ['title']]), 'Y1: synonyms respect limited fields');
+		same(['Y_BA', 'Y_BET'], $ids('betonarme', ['limit' => ['content']]), 'Y1: synonyms in limited fields');
+		same(['Y_BET'], $ids('betonarm'), 'Y1: a partly typed word is not a synonym key');
+		check(search($platform, 'alice', 'betonarme', $y1)['docs'][0]->getScore() > 0, 'Y1: synonym matches are ranked');
+
+		$config->setConfig(['language' => 'english', 'synonyms' => "the, zzstop\nof the, zzphrase"]);
+		$platform->indexDocument(doc('Y_STOP', 'alice', 'Stop', 'zzstop zzphrase marker', [], 'y1p'));
+		same([], $ids('the'), 'Y1: a stopword finds nothing, even with synonyms');
+		same([], $ids('"of the"'), 'Y1: a phrase of stopwords finds nothing, even with synonyms');
+		same(['Y_STOP'], $ids('zzstop'), 'Y1: the other terms of such a group still search normally');
+		$config->setConfig(['language' => 'turkish']);
+
+		$config->setConfig(['synonyms' => '']);
+		same(['Y_BET'], $ids('betonarme'), 'Y1: clearing synonyms takes effect on the next search');
+
+		$warnLogger = new MemoryLogger();
+		$looseConfig = new ConfigService($appConfig, $schema, $warnLogger);
+		$appConfig->values['synonyms'] = "only one term\nok, fine";
+		same([], $looseConfig->getSynonymMap(), 'Y1: an invalid stored value (set with config:app:set) is ignored');
+		check(str_contains(json_encode($warnLogger->records, JSON_UNESCAPED_UNICODE) ?: '', 'Ignoring invalid synonyms setting'), 'Y1: ... with a warning');
+		unset($appConfig->values['synonyms']);
+
+		// Symfony Console comes with the dev tools; CI's PHP 8.1 job installs it without them.
+		if (class_exists(\Symfony\Component\Console\Input\ArrayInput::class)) {
+			$file = tempnam(sys_get_temp_dir(), 'ftspg-syn');
+			file_put_contents((string)$file, "betonarme, BA\n");
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
+			same([0, 'betonarme, BA'], [$exit, $config->getSynonyms()], 'Y1: occ configure --synonyms-file replaces the synonyms');
+			file_put_contents((string)$file, "lonely\n");
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
+			check($exit === 2 && str_contains($out->fetch(), 'line 1') && $config->getSynonyms() === 'betonarme, BA', 'Y1: an invalid synonyms file is reported and changes nothing');
+			file_put_contents((string)$file, str_repeat("a, b\n", 14000));
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			$exit = (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => $file]), $out);
+			check($exit === 2 && str_contains($out->fetch(), 'at most 65536 bytes') && $config->getSynonyms() === 'betonarme, BA', 'Y1: an oversized synonyms file is rejected without changing existing synonyms');
+			@unlink((string)$file);
+			$out = new \Symfony\Component\Console\Output\BufferedOutput();
+			same(2, (new Configure($config, $schema))->run(new \Symfony\Component\Console\Input\ArrayInput(['--synonyms-file' => '/nonexistent/synonyms.txt']), $out), 'Y1: an unreadable synonyms file is reported');
+		} else {
+			echo "  skip  Y1: occ configure --synonyms-file (symfony/console not installed)\n";
+		}
+	} finally {
+		$platform->resetIndex('y1p');
+		$config->setConfig(['language' => $language, 'synonyms' => '']);
 	}
 
 	section('R1: per-field ranking weights');
