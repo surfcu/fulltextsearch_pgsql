@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Index the text of EPUB e-books. `files_fulltextsearch` already sends their bytes; the chapters are now read in the reading order of the package's spine (`META-INF/container.xml` → `.opf`), so the beginning of a book survives truncation at `max_content_size`. Block elements end a line while inline ones do not split words, `<head>`, scripts, styles and ruby annotations are left out, and HTML entities such as `&nbsp;` no longer stop a chapter. DRM-encrypted chapters yield no text. Existing e-books are read when they next change, or after re-indexing them.
+
 ## [1.8.0] - 2026-12-07
 
 ### Added

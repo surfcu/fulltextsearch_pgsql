@@ -997,6 +997,27 @@ try {
 	$office('O5', 'macro.docm', ['word/document.xml' => "<w:document $w><w:body><w:p><w:r><w:t>Makro okapi</w:t></w:r></w:p></w:body></w:document>", 'word/vbaProject.bin' => 'binary']);
 	same(['O5'], search($platform, 'alice', 'okapi')['ids'], 'docm: macro-enabled files indexed like docx');
 
+	$xhtml = static fn (string $body): string => '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
+		. '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>başlıkkelimesi</title><style>p{color:red}</style></head><body>' . $body . '</body></html>';
+	$office('O7', 'book.epub', [
+		'mimetype' => 'application/epub+zip',
+		'META-INF/container.xml' => '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+		'OEBPS/content.opf' => '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest>'
+			. '<item id="c1" href="Text/ch10.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="Text/ch2%20b.xhtml" media-type="application/xhtml+xml"/>'
+			. '</manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>',
+		// The spine reads ch10 before "ch2 b", the opposite of name order.
+		'OEBPS/Text/ch10.xhtml' => $xhtml('<h1>Birinci&nbsp;bölüm</h1><p>Kapı<span>bekçisi</span> uyudu&mdash;sabaha kadar</p><script>betikkelimesi()</script>'),
+		'OEBPS/Text/ch2 b.xhtml' => $xhtml('<p>Son&hellip; vombat</p><p><i>Sarı</i> <b>kanarya</b></p>'),
+	]);
+	same(['O7'], search($platform, 'alice', 'kapıbekçisi')['ids'], 'epub: chapter text indexed, a word split by a span is one word');
+	same(['O7'], search($platform, 'alice', 'bölüm')['ids'], 'epub: HTML entities (&nbsp;) do not stop the chapter');
+	same(['O7'], search($platform, 'alice', 'vombat')['ids'], 'epub: every chapter of the spine indexed');
+	same(['O7'], search($platform, 'alice', 'kanarya')['ids'], 'epub: whitespace between inline elements separates words');
+	same([], search($platform, 'alice', 'betikkelimesi')['ids'], 'epub: scripts left out');
+	same([], search($platform, 'alice', 'başlıkkelimesi')['ids'], 'epub: <head> left out');
+	$stored = (string)$conn->executeQuery("SELECT content FROM ftspg_oc_index WHERE document_id = 'O7'")->fetchOne();
+	check(strpos($stored, 'Birinci') < strpos($stored, 'vombat'), "epub: chapters in spine order ($stored)");
+
 	$runnerLog = [];
 	// A part cut off mid-element (damaged file, or one over the 32 MB read limit).
 	$office('O6', 'kesik.docx', ['word/document.xml' => "<w:document $w><w:body><w:p><w:r><w:t>Kesik metin yarasa</w:t></w:r></w:p>"
