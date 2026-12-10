@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace OCA\FullTextSearch_PgSql\Service;
 
-use OCA\FullTextSearch_PgSql\Model\ExtractedContent;
 use Generator;
+use OCA\FullTextSearch_PgSql\Model\ExtractedContent;
 use XMLReader;
 use ZipArchive;
 
@@ -330,7 +330,7 @@ class OfficeExtractor {
 
 	/**
 	 * @param string|array<string, mixed> $rule
-	 * @return array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool}
+	 * @return array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool, whitespace: bool}
 	 */
 	private function rule(string|array $rule): array {
 		if (is_string($rule)) {
@@ -350,7 +350,7 @@ class OfficeExtractor {
 	}
 
 	/**
-	 * @param array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool} $rule
+	 * @param array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool, whitespace: bool} $rule
 	 */
 	private function readXml(string $xml, array $rule, int $budget): string {
 		$previous = libxml_use_internal_errors(true);
