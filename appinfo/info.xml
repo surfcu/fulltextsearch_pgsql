@@ -14,11 +14,11 @@
 - Substring matching in titles and file names split into words
 - Every text search language your PostgreSQL server ships, including Turkish, and several at once: each document is indexed in its own language
 - Respects ownership and shares to users, groups and teams
-- Text extraction for plain text, OpenDocument and Office files (including Office 97–2003 with catdoc), PDFs (pdftotext when installed, a built-in parser otherwise), and CAD drawings (ASCII DXF directly, DWG with LibreDWG's dwg2dxf)
+- Text extraction for plain text, OpenDocument and Office files (including Office 97–2003 with catdoc), EPUB e-books, PDFs (pdftotext when installed, a built-in parser otherwise), and CAD drawings (ASCII DXF directly, DWG with LibreDWG's dwg2dxf)
 - Settings and status in Administration settings → Full text search, or with occ
 
 Requires Nextcloud to run on PostgreSQL 13 or newer, plus the Full Text Search app.]]></description>
-    <version>1.8.0</version>
+    <version>1.8.1</version>
     <licence>AGPL-3.0-or-later</licence>
     <author>surfcu</author>
     <namespace>FullTextSearch_PgSql</namespace>
