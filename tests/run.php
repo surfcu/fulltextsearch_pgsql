@@ -997,6 +997,82 @@ try {
 	$office('O5', 'macro.docm', ['word/document.xml' => "<w:document $w><w:body><w:p><w:r><w:t>Makro okapi</w:t></w:r></w:p></w:body></w:document>", 'word/vbaProject.bin' => 'binary']);
 	same(['O5'], search($platform, 'alice', 'okapi')['ids'], 'docm: macro-enabled files indexed like docx');
 
+	$xhtml = static fn (string $body): string => '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">'
+		. '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>başlıkkelimesi</title><style>p{color:red}</style></head><body>' . $body . '</body></html>';
+	$office('O7', 'book.epub', [
+		'mimetype' => 'application/epub+zip',
+		'META-INF/container.xml' => '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+		'OEBPS/content.opf' => '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest>'
+			. '<item id="c1" href="Text/ch10.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="Text/ch2%20b.xhtml" media-type="application/xhtml+xml"/>'
+			. '</manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>',
+		// The spine reads ch10 before "ch2 b", the opposite of name order.
+		'OEBPS/Text/ch10.xhtml' => $xhtml('<h1>Birinci&nbsp;bölüm</h1><p>Kapı<span>bekçisi</span> uyudu&mdash;sabaha kadar</p><script>betikkelimesi()</script>'),
+		'OEBPS/Text/ch2 b.xhtml' => $xhtml('<p>Son&hellip; vombat</p><p><i>Sarı</i> <b>kanarya</b></p>'),
+	]);
+	same(['O7'], search($platform, 'alice', 'kapıbekçisi')['ids'], 'epub: chapter text indexed, a word split by a span is one word');
+	same(['O7'], search($platform, 'alice', 'bölüm')['ids'], 'epub: HTML entities (&nbsp;) do not stop the chapter');
+	same(['O7'], search($platform, 'alice', 'vombat')['ids'], 'epub: every chapter of the spine indexed');
+	same(['O7'], search($platform, 'alice', 'kanarya')['ids'], 'epub: whitespace between inline elements separates words');
+	same([], search($platform, 'alice', 'betikkelimesi')['ids'], 'epub: scripts left out');
+	same([], search($platform, 'alice', 'başlıkkelimesi')['ids'], 'epub: <head> left out');
+	$stored = (string)$conn->executeQuery("SELECT content FROM ftspg_oc_index WHERE document_id = 'O7'")->fetchOne();
+	check(strpos($stored, 'Birinci') < strpos($stored, 'vombat'), "epub: chapters in spine order ($stored)");
+
+	$container = static fn (string $opf): string => '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+		. '<rootfile full-path="' . $opf . '" media-type="application/oebps-package+xml"/></rootfiles></container>';
+	$inOrder = static function (string $text, string ...$words): bool {
+		$last = -1;
+		foreach ($words as $word) {
+			$pos = strpos($text, $word);
+			if ($pos === false || $pos < $last) {
+				return false;
+			}
+			$last = $pos;
+		}
+		return true;
+	};
+	// The package in a subfolder with ../ links, a link that differs from its chapter in case, an
+	// image in the spine (fixed-layout books) and a chapter the spine leaves out.
+	$office('O8', 'yapi.epub', [
+		'META-INF/container.xml' => $container('OPS/pkg/book.opf'),
+		'OPS/pkg/book.opf' => '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><manifest>'
+			. '<item id="c1" href="../text/Bir.xhtml" media-type="application/xhtml+xml"/><item id="img" href="../images/kapak.jpg" media-type="image/jpeg"/>'
+			. '<item id="c2" href="../text/iki.xhtml" media-type="application/xhtml+xml"/>'
+			. '</manifest><spine><itemref idref="c1"/><itemref idref="img"/><itemref idref="c2"/></spine></package>',
+		'OPS/text/bir.xhtml' => $xhtml('<p>büyükharfbağlantı</p>'),
+		'OPS/text/iki.xhtml' => $xhtml('<div>Önsöz<p>ırmakkıyısı</p></div><ul><li>Bölüm<ul><li>altbölümkelimesi</li></ul></li></ul>'
+			. "<p><ruby>東京<rp>(</rp><rt>rubyokunuşu</rt><rp>)</rp></ruby> kele&shy;bek ıs&#xAD;ta&#173;koz ör\u{AD}dek</p>"),
+		'OPS/text/ek.xhtml' => $xhtml('<p>eklenmişbölüm</p>'),
+		'OPS/images/kapak.jpg' => '<x>resimkelimesi</x>',
+	]);
+	same(['O8'], search($platform, 'alice', 'ırmakkıyısı')['ids'], 'epub: text before a nested block element stays a separate word');
+	same(['O8'], search($platform, 'alice', 'altbölümkelimesi')['ids'], 'epub: nested list items stay separate words');
+	same([], search($platform, 'alice', 'rubyokunuşu')['ids'], 'epub: ruby annotations left out');
+	foreach (['kelebek', 'ıstakoz', 'ördek'] as $word) {
+		same(['O8'], search($platform, 'alice', $word)['ids'], "epub: soft hyphens do not split \"$word\"");
+	}
+	same([], search($platform, 'alice', 'resimkelimesi')['ids'], 'epub: images in the spine not read');
+	$stored = (string)$conn->executeQuery("SELECT content FROM ftspg_oc_index WHERE document_id = 'O8'")->fetchOne();
+	check($inOrder($stored, 'büyükharfbağlantı', 'ırmakkıyısı', 'eklenmişbölüm'),
+		"epub: ../ links resolved, a link differing in case kept in spine order, a chapter left out of the spine read last ($stored)");
+
+	// Without a readable package document the chapters are read in name order.
+	$office('O9', 'bozuk.epub', ['META-INF/container.xml' => '<container><rootfiles><rootfile full-pa',
+		'b.xhtml' => $xhtml('<p>ikincisırada</p>'), 'a.xhtml' => $xhtml('<p>birincisırada</p>')]);
+	$stored = (string)$conn->executeQuery("SELECT content FROM ftspg_oc_index WHERE document_id = 'O9'")->fetchOne();
+	check($inOrder($stored, 'birincisırada', 'ikincisırada'), "epub: unreadable container.xml falls back to name order ($stored)");
+	$office('O10', 'paketsiz.epub', ['META-INF/container.xml' => $container('OEBPS/yok.opf'),
+		'OEBPS/b.xhtml' => $xhtml('<p>sonrakigelir</p>'), 'OEBPS/a.xhtml' => $xhtml('<p>öncegelir</p>')]);
+	$stored = (string)$conn->executeQuery("SELECT content FROM ftspg_oc_index WHERE document_id = 'O10'")->fetchOne();
+	check($inOrder($stored, 'öncegelir', 'sonrakigelir'), "epub: missing package document falls back to name order ($stored)");
+
+	// Indentation does not use up the text budget (max_content_size * 2 + 1 bytes).
+	$config->setConfig(['max_content_size' => 300]);
+	$office('O11', 'girintili.epub', ['META-INF/container.xml' => $container('content.opf'),
+		'ch.xhtml' => $xhtml('<div>' . str_repeat("\n" . str_repeat("\t", 40) . '<p>dolgu</p>', 20) . "\n<p>girintisonu</p></div>")]);
+	$config->setConfig(['max_content_size' => 512000]);
+	same(['O11'], search($platform, 'alice', 'girintisonu')['ids'], 'epub: indentation does not use up the text budget');
+
 	$runnerLog = [];
 	// A part cut off mid-element (damaged file, or one over the 32 MB read limit).
 	$office('O6', 'kesik.docx', ['word/document.xml' => "<w:document $w><w:body><w:p><w:r><w:t>Kesik metin yarasa</w:t></w:r></w:p>"

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Index the text of EPUB e-books. `files_fulltextsearch` already sends their bytes; the chapters are now read in the reading order of the package's spine (`META-INF/container.xml` → `.opf`), so the beginning of a book survives truncation at `max_content_size`. Chapters the spine leaves out, or names in a different case, are still read, and images in the spine of fixed-layout books are skipped. Block elements start and end a line while inline ones do not split words, indentation is collapsed as it is read, `<head>`, scripts, styles and ruby annotations are left out, and HTML entities such as `&nbsp;` no longer stop a chapter. DRM-encrypted chapters yield no text. Existing e-books are read when they next change, or after re-indexing them.
+
+### Fixed
+- Soft hyphens (U+00AD) in office documents and e-books no longer split words: PostgreSQL's parser broke a word where one was placed.
+
 ## [1.8.0] - 2026-12-07
 
 ### Added

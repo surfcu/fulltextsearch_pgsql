@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace OCA\FullTextSearch_PgSql\Service;
 
+use Generator;
 use OCA\FullTextSearch_PgSql\Model\ExtractedContent;
 use XMLReader;
 use ZipArchive;
 
 /**
- * Text from the zip-based office formats: OpenDocument (odt, ods, odp and their templates)
- * and Office Open XML (docx, xlsx, pptx, their macro-enabled and template variants).
+ * Text from the zip-based office formats: OpenDocument (odt, ods, odp and their templates),
+ * Office Open XML (docx, xlsx, pptx, their macro-enabled and template variants) and EPUB
+ * e-books, whose XHTML chapters are read in the reading order of the package's spine.
  *
  * The XML is read node by node rather than tag-stripped. Word, Excel and PowerPoint split a
  * single word into several runs whenever part of it was edited, spell-checked or formatted
@@ -40,6 +42,8 @@ class OfficeExtractor {
 	 *  - skip:        whole subtrees left out
 	 *  - attrs:       element => attribute whose value is text (sheet names)
 	 *  - cells:       spreadsheet cells, where <v> holds a shared-string index for t="s"
+	 *  - whitespace:  whitespace between elements separates words; runs of it are collapsed
+	 *                 as they are read, so indentation does not use up the text budget
 	 *
 	 * @var array<string, list<array{0: string, 1: 'WORD'|'DRAWING'|array<string, mixed>}>>
 	 */
@@ -106,7 +110,38 @@ class OfficeExtractor {
 				'breaks' => ['cm', 'p'],
 			]],
 		],
+		// Block elements start and end a line, so text before a nested one stays apart. Inline
+		// elements (span, em, a) do not break, so words they split stay whole, but the
+		// whitespace between two of them separates words; ruby annotations repeat the base
+		// text in another script.
+		'epub' => [
+			['#\.x?html?$#i', [
+				'breaks' => self::XHTML_BLOCKS,
+				'startBreaks' => self::XHTML_BLOCKS,
+				'skip' => ['head', 'script', 'style', 'rt', 'rp'],
+				'whitespace' => true,
+			]],
+		],
 	];
+
+	private const XHTML_BLOCKS = ['p', 'div', 'td', 'th', 'li', 'ul', 'ol', 'table', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+		'header', 'footer', 'section', 'article', 'blockquote', 'pre', 'aside', 'nav', 'main', 'figure',
+		'figcaption', 'caption', 'dt', 'dd', 'br', 'hr'];
+
+	/** Bytes read from an EPUB's META-INF/container.xml and from its package document. */
+	private const MAX_PACKAGE_BYTES = 4 * 1024 * 1024;
+	/**
+	 * Media types of the spine items read as chapters. Fixed-layout and comic books put
+	 * images in the spine; some tools leave the type out.
+	 */
+	private const EPUB_CHAPTER_TYPES = ['', 'application/xhtml+xml', 'text/html', 'application/xml', 'text/xml', 'text/x-oeb1-document'];
+
+	/**
+	 * HTML entity => its character reference, as resolved so far; XML's own entities stay.
+	 *
+	 * @var array<string, string>
+	 */
+	private static array $entityReferences = ['&amp;' => '&amp;', '&lt;' => '&lt;', '&gt;' => '&gt;', '&quot;' => '&quot;', '&apos;' => '&apos;'];
 
 	/**
 	 * WordprocessingML: text sits in <w:t>; <w:delText>, <w:instrText> are left out by
@@ -150,10 +185,13 @@ class OfficeExtractor {
 		$totalBytes = 0;
 		$entriesRead = 0;
 		$truncated = false;
+		$spine = $format === 'epub' ? $this->epubSpine($zip, $names) : [];
 		foreach (self::FORMATS[$format] as [$pattern, $rule]) {
 			$matching = array_values(array_filter($names, static fn (string $n): bool => (bool)preg_match($pattern, $n)));
 			// slide2 before slide10, sheet2 before sheet10.
 			natsort($matching);
+			// An e-book's spine first, in reading order; chapters it leaves out still follow.
+			$matching = array_unique([...$spine, ...$matching]);
 			foreach ($matching as $name) {
 				if ($length >= $textBudget) {
 					break 2;
@@ -172,6 +210,9 @@ class OfficeExtractor {
 				}
 				$totalBytes += strlen($xml);
 				$truncated = $truncated || $size > $limit || strlen($xml) > $limit;
+				if ($format === 'epub') {
+					$xml = $this->numericEntities($xml);
+				}
 				$text = $this->readXml($xml, $this->rule($rule), $textBudget - $length);
 				if ($text !== '') {
 					$parts[] = $text;
@@ -186,12 +227,131 @@ class OfficeExtractor {
 		);
 	}
 
+	/**
+	 * The chapters of an EPUB in the reading order of its spine, so the beginning of a book
+	 * survives truncation at max_content_size. The package document (.opf) that lists them is
+	 * named by META-INF/container.xml; when it cannot be read, the result is empty and the
+	 * chapters are read in name order.
+	 *
+	 * @param list<string> $names
+	 * @return list<string>
+	 */
+	private function epubSpine(ZipArchive $zip, array $names): array {
+		$opfPath = '';
+		$container = $zip->getFromName('META-INF/container.xml', self::MAX_PACKAGE_BYTES);
+		foreach ($this->elements(is_string($container) ? $container : '') as $name => $reader) {
+			if ($name === 'rootfile') {
+				$opfPath = (string)$reader->getAttribute('full-path');
+				break;
+			}
+		}
+		$opf = $opfPath !== '' ? $zip->getFromName($opfPath, self::MAX_PACKAGE_BYTES) : false;
+		if (!is_string($opf)) {
+			return [];
+		}
+
+		$manifest = [];
+		$spine = [];
+		foreach ($this->elements($opf) as $name => $reader) {
+			if ($name === 'item') {
+				$id = (string)$reader->getAttribute('id');
+				$href = (string)$reader->getAttribute('href');
+				$type = strtolower((string)$reader->getAttribute('media-type'));
+				if ($id !== '' && $href !== '' && in_array($type, self::EPUB_CHAPTER_TYPES, true)) {
+					$manifest[$id] = $href;
+				}
+			} elseif ($name === 'itemref') {
+				$spine[] = (string)$reader->getAttribute('idref');
+			}
+		}
+
+		// Readers on case-insensitive file systems open Ch1.xhtml for ch1.xhtml.
+		$lowercase = [];
+		foreach ($names as $name) {
+			$lowercase[strtolower($name)] ??= $name;
+		}
+		$entries = array_combine($names, $names) + $lowercase;
+		$ordered = [];
+		foreach ($spine as $idref) {
+			$path = isset($manifest[$idref]) ? $this->resolvePath(dirname($opfPath), $manifest[$idref]) : '';
+			$entry = $entries[$path] ?? $entries[strtolower($path)] ?? null;
+			if ($entry !== null) {
+				$ordered[] = $entry;
+			}
+		}
+		return $ordered;
+	}
+
+	/** A manifest href, relative to the package document's directory, as a zip entry name. */
+	private function resolvePath(string $dir, string $href): string {
+		$segments = [];
+		foreach (explode('/', $dir . '/' . rawurldecode(explode('#', $href, 2)[0])) as $segment) {
+			if ($segment === '..') {
+				array_pop($segments);
+			} elseif ($segment !== '' && $segment !== '.') {
+				$segments[] = $segment;
+			}
+		}
+		return implode('/', $segments);
+	}
+
+	/**
+	 * The elements of a small XML document, as local name => the reader positioned on them.
+	 *
+	 * @return Generator<string, XMLReader>
+	 */
+	private function elements(string $xml): Generator {
+		if ($xml === '') {
+			return;
+		}
+		$previous = libxml_use_internal_errors(true);
+		$reader = new XMLReader();
+		try {
+			// No network, no external entities: e-books come from users.
+			if ($reader->XML($xml, null, LIBXML_NONET | LIBXML_COMPACT)) {
+				while ($reader->read()) {
+					if ($reader->nodeType === XMLReader::ELEMENT) {
+						yield $this->localName($reader) => $reader;
+					}
+				}
+			}
+		} finally {
+			// Also when the caller stops early (break ends the generator here).
+			$reader->close();
+			libxml_clear_errors();
+			libxml_use_internal_errors($previous);
+		}
+	}
+
+	/**
+	 * XHTML chapters use HTML entities (&nbsp;, &mdash;) that XML does not define without the
+	 * DTD, and the reader would stop at the first one: they become character references.
+	 */
+	private function numericEntities(string $xml): string {
+		if (!str_contains($xml, '&')) {
+			return $xml;
+		}
+		return preg_replace_callback('/&[A-Za-z][A-Za-z0-9]{1,31};/', static function (array $m): string {
+			if (isset(self::$entityReferences[$m[0]])) {
+				return self::$entityReferences[$m[0]];
+			}
+			$decoded = html_entity_decode($m[0], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+			// Unknown names are not remembered: only HTML's finite set of entities is.
+			return $decoded === $m[0]
+				? $m[0]
+				: self::$entityReferences[$m[0]] = mb_encode_numericentity($decoded, [0, 0x10FFFF, 0, 0x10FFFF], 'UTF-8');
+		}, $xml) ?? $xml;
+	}
+
 	/** @param list<string> $names */
 	private function format(array $names): ?string {
 		foreach ($names as $name) {
 			if ($name === 'content.xml') {
 				return 'odf';
 			}
+		}
+		if (in_array('META-INF/container.xml', $names, true)) {
+			return 'epub';
 		}
 		foreach ($names as $name) {
 			if (str_starts_with($name, 'word/')) {
@@ -209,13 +369,13 @@ class OfficeExtractor {
 
 	/**
 	 * @param string|array<string, mixed> $rule
-	 * @return array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool}
+	 * @return array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool, whitespace: bool}
 	 */
 	private function rule(string|array $rule): array {
 		if (is_string($rule)) {
 			$rule = $rule === 'WORD' ? self::WORD : self::DRAWING;
 		}
-		/** @var array{text?: list<string>, breaks?: list<string>, startBreaks?: list<string>, spaces?: list<string>, skip?: list<string>, attrs?: array<string, string>, cells?: bool} $rule */
+		/** @var array{text?: list<string>, breaks?: list<string>, startBreaks?: list<string>, spaces?: list<string>, skip?: list<string>, attrs?: array<string, string>, cells?: bool, whitespace?: bool} $rule */
 		return [
 			'text' => $rule['text'] ?? null,
 			'breaks' => $rule['breaks'] ?? [],
@@ -224,11 +384,12 @@ class OfficeExtractor {
 			'skip' => $rule['skip'] ?? [],
 			'attrs' => $rule['attrs'] ?? [],
 			'cells' => $rule['cells'] ?? false,
+			'whitespace' => $rule['whitespace'] ?? false,
 		];
 	}
 
 	/**
-	 * @param array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool} $rule
+	 * @param array{text: ?list<string>, breaks: list<string>, startBreaks: list<string>, spaces: list<string>, skip: list<string>, attrs: array<string, string>, cells: bool, whitespace: bool} $rule
 	 */
 	private function readXml(string $xml, array $rule, int $budget): string {
 		$previous = libxml_use_internal_errors(true);
@@ -305,9 +466,19 @@ class OfficeExtractor {
 						}
 					}
 				} elseif ($skipDepth === null
-					&& ($type === XMLReader::TEXT || $type === XMLReader::CDATA || $type === XMLReader::SIGNIFICANT_WHITESPACE)
+					&& ($type === XMLReader::TEXT || $type === XMLReader::CDATA || $type === XMLReader::SIGNIFICANT_WHITESPACE
+						|| ($rule['whitespace'] && $type === XMLReader::WHITESPACE))
 					&& (!$textOnly || $inText > 0)) {
-					$out .= $reader->value;
+					// A soft hyphen (U+00AD) marks where a word may break; PostgreSQL's parser
+					// would split the word there.
+					$value = str_replace("\u{AD}", '', $reader->value);
+					if ($rule['whitespace']) {
+						$value = (string)preg_replace('/[ \t\r\n]+/', ' ', $value);
+						if (str_starts_with($value, ' ') && in_array(substr($out, -1), ['', ' ', "\n"], true)) {
+							$value = substr($value, 1);
+						}
+					}
+					$out .= $value;
 				}
 			}
 		} finally {

@@ -17,7 +17,7 @@ use ZipArchive;
  * Providers such as files_fulltextsearch send the raw file base64-encoded and expect the
  * platform to extract text (Elasticsearch does it with its attachment pipeline). Here:
  *  - plain text files are decoded directly,
- *  - OpenDocument and Office Open XML files go to OfficeExtractor,
+ *  - OpenDocument, Office Open XML and EPUB files go to OfficeExtractor,
  *  - PDFs go through `pdftotext` (poppler-utils) when it is installed, and through the
  *    bundled smalot/pdfparser otherwise (slower and hungrier, but pure PHP),
  *  - ASCII DXF drawings go to DxfExtractor, and DWG drawings too after `dwg2dxf`
